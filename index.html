@@ -196,12 +196,11 @@
       <button class="mode" data-mode="listen"><b>🎧 Nur anhören</b><span>Alle Stimmen gleich laut, zum Kennenlernen des Stücks.</span></button>
     </div>
     <label class="recopt" id="recWrap"><input type="checkbox" id="recOn"><span><b>🎙 Mich aufnehmen und auswerten lassen</b><small>Die anderen Stimmen laufen leise im Hintergrund. Danach bekommst du Tipps, welche Stellen noch ungenau sind. Am besten mit Kopfhörern. Die Aufnahme bleibt auf deinem Gerät.</small></span></label>
+    <div class="lyropts" id="focusRow" hidden><span class="small"><b>Worauf soll ich achten?</b></span><span class="seg" id="focus3"><button data-f="all">alles</button><button data-f="melody">Melodie</button><button data-f="rhythm">Rhythmus</button><button data-f="text">Text</button></span><span class="hint" id="focusHint"></span></div>
     <label class="recopt" id="lyrWrap"><input type="checkbox" id="lyrOn"><span><b>📝 Text auswendig lernen</b><small>Der Text deiner Stimme wird in den Noten und in der Mitlese-Zeile nach und nach ausgeblendet.</small></span></label>
     <div class="lyropts" id="lyrOpts" hidden>
       <label class="small">Text <select id="lyrLevel"><option value="1">jedes 2. Wort ausblenden</option><option value="2">nur Anfangsbuchstaben</option><option value="3">ganz ausblenden</option></select></label>
       <label class="small" title="Ausgeblendete Wörter erscheinen, sobald sie dran sind – so merkst du gleich, ob du richtig lagst."><input type="checkbox" id="lyrReveal" checked> beim Singen aufdecken</label>
-      <label class="small" id="lyrCheckWrap" title="Die App hört beim Singen mit und prüft danach, welche Wörter gestimmt haben."><input type="checkbox" id="lyrCheck" checked> 🎙 Text abhören und prüfen</label>
-      <span class="hint" id="lyrHint"></span>
     </div>
     <div class="row s3opts">
       <span class="small">Klang</span><span class="seg" id="sound3"><button data-snd="piano">Klavier</button><button data-snd="sing">gesungen</button></span>
@@ -1025,7 +1024,7 @@ function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<'
 let curBeats = 0;
 
 // ---------- Schritte: Lied → Stimme → Übungsart → Vollbild ----------
-const SEL = { voice: null, mode: 'sing', snd: 'piano' };
+const SEL = { voice: null, mode: 'sing', snd: 'piano', focus: 'all' };
 function goStep(n) {
   if (n >= 2 && !score) n = 1; if (n === 3 && SEL.voice == null) n = 2;
   [1, 2, 3].forEach(k => $('step' + k).hidden = k !== n);
@@ -1047,16 +1046,19 @@ function renderStep3() {
   $('recWrap').hidden = SEL.mode !== 'sing'; $('recWrap').classList.toggle('on', $('recOn').checked);
   $('lyrWrap').hidden = !v || SEL.mode === 'listen'; $('lyrWrap').classList.toggle('on', $('lyrOn').checked);
   $('lyrOpts').hidden = $('lyrWrap').hidden || !$('lyrOn').checked;
-  $('lyrCheckWrap').hidden = SEL.mode !== 'sing' || !SR_API;
-  $('lyrHint').textContent = SEL.mode === 'sing' && !SR_API ? 'Textprüfung geht in diesem Browser nicht (Safari oder Chrome nehmen).' : SEL.mode === 'sing' && $('lyrCheck').checked ? 'Tipp: Kopfhörer auf und Klang „Klavier“, dann hört die App nur dich.' : '';
+  if (!SR_API && SEL.focus === 'text') SEL.focus = 'all';
+  $('focusRow').hidden = $('recWrap').hidden || !$('recOn').checked;
+  document.querySelectorAll('#focus3 button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.f === SEL.focus); b.disabled = b.dataset.f === 'text' && !SR_API; });
+  $('focusHint').textContent = { all: 'Melodie, Rhythmus' + (SR_API ? ' und Text' : '') + ' werden ausgewertet.', melody: 'Ich prüfe, ob du die Töne genau triffst.', rhythm: 'Ich prüfe, ob deine Töne pünktlich kommen.', text: 'Ich höre nur auf den Liedtext – sing deutlich. Tipp: „📝 Text auswendig lernen“ dazu einschalten.' }[SEL.focus] + (SR_API ? '' : ' (Textprüfung geht in diesem Browser nicht – Safari oder Chrome nehmen.)');
   maskKey = ''; tracks.forEach(t => t.lastK = null);
   document.querySelectorAll('#sound3 button').forEach(b => b.setAttribute('aria-pressed', b.dataset.snd === SEL.snd));
-  $('goBtn').textContent = SEL.mode === 'sing' && $('recOn').checked ? '🎙 Los geht\'s – aufnehmen und singen!' : lyrChecking() ? '🎙 Los geht\'s – singen, ich höre zu!' : 'Los geht\'s – ' + (SEL.mode === 'listen' ? 'anhören!' : 'singen!') + ' ▶';
+  $('goBtn').textContent = SEL.mode === 'sing' && $('recOn').checked ? '🎙 Los geht\'s – aufnehmen und singen!' : 'Los geht\'s – ' + (SEL.mode === 'listen' ? 'anhören!' : 'singen!') + ' ▶';
 }
 document.querySelectorAll('#modes .mode').forEach(b => b.onclick = () => { SEL.mode = b.dataset.mode; renderStep3(); });
 document.querySelectorAll('#sound3 button').forEach(b => b.onclick = () => { SEL.snd = b.dataset.snd; renderStep3(); });
 $('recOn').onchange = renderStep3;
-['lyrOn', 'lyrLevel', 'lyrReveal', 'lyrCheck'].forEach(id => $(id).addEventListener('change', () => { renderStep3(); if (score) draw(curPosSec()); }));
+document.querySelectorAll('#focus3 button').forEach(b => b.onclick = () => { SEL.focus = b.dataset.f; renderStep3(); });
+['lyrOn', 'lyrLevel', 'lyrReveal'].forEach(id => $(id).addEventListener('change', () => { renderStep3(); if (score) draw(curPosSec()); }));
 $('tempo3').onchange = e => { $('tempo').value = e.target.value; $('tempo').onchange({ target: $('tempo') }); };
 function applySelection() {
   tracks.forEach((t, i) => { t.sing = false; t.solo = false; t.mode = SEL.snd; $('mode' + i).value = SEL.snd; });
@@ -1065,7 +1067,7 @@ function applySelection() {
 }
 async function startPractice(fromLoop) {
   await unlockAudio(); applySelection(); clearResultMarks();
-  if (SEL.mode === 'sing' && $('recOn').checked && !fromLoop) {
+  if (SEL.mode === 'sing' && $('recOn').checked && SEL.focus !== 'text' && !fromLoop) {
     $('loop').checked = false;
     try { await recStart(); } catch (e) { showRecMsg('Das Mikrofon konnte nicht gestartet werden. Bitte den Zugriff erlauben (Safari: „aA“ → Website-Einstellungen → Mikrofon). Es geht jetzt ohne Aufnahme weiter.'); }
   }
@@ -1153,11 +1155,24 @@ function analyzeTake(vi, p0, p1) {
     const target = (v.notes.find(n => n.t >= e.t - 1e-6) || {}).midi; if (target == null) return;
     const hit = fr.find(f => f.s >= es - 0.3 && f.s <= es + 1.5 && f.m != null && Math.abs((((f.m - target) * 100 % 1200) + 1800) % 1200 - 600) < 150);
     if (!hit) return; const dl = hit.s - es; if (dl > 0.35) late.push({ bar: Math.floor(e.t / BPM() + 1e-6) + 1, dl, lyric: e.lyric }); });
-  return { vi, res, late, voicedAll, p0, p1 };
+  // Rhythmus: kommt jeder Ton pünktlich? (Tonwiederholungen ohne Pause lassen sich nicht erkennen und zählen nicht)
+  const rh = [], cents = (a, b) => Math.abs((((a - b) * 100 % 1200) + 1800) % 1200 - 600);
+  groups.forEach((g, gi) => {
+    const s0 = b2s(g.t), s1 = b2s(g.t + g.d); if (s0 < p0 - 0.01 || s1 > p1 + 0.05) return;
+    const pg = groups[gi - 1], gap = pg ? s0 - b2s(pg.t + pg.d) : 9; if (pg && gap < 0.05 && pg.midi === g.midi) return;
+    const bar = Math.floor(g.t / BPM() + 1e-6) + 1, w = fr.filter(f => f.s >= s0 - 0.35 && f.s <= s0 + Math.min(0.6, s1 - s0 + 0.2));
+    if (!w.some(f => f.m != null)) { rh.push({ g, bar, st: 'miss' }); return; }
+    let hit = w.find(f => f.m != null && cents(f.m, g.midi) < 100);
+    if (!hit && gap >= 0.25) hit = w.find(f => f.m != null && f.s >= s0 - 0.3);
+    if (!hit) return;
+    const dt = hit.s - s0, ad = Math.abs(dt);
+    rh.push({ g, bar, dev: dt * 1000, st: ad <= 0.11 ? 'ok' : ad <= 0.22 ? 'mid' : 'bad' });
+  });
+  return { vi, res, rh, late, voicedAll, p0, p1 };
 }
 function clearResultMarks() { document.querySelectorAll('#notation g.note.r-ok, #notation g.note.r-mid, #notation g.note.r-bad, #notation g.note.r-miss').forEach(el => el.classList.remove('r-ok', 'r-mid', 'r-bad', 'r-miss')); }
 function showResult(A, L) {
-  const box = $('recRes'); box.hidden = false; const R = A.res;
+  const box = $('recRes'); box.hidden = false; const F = SEL.focus, RH = F === 'rhythm', R = RH ? A.rh : A.res;
   if (!R.length) { if (L) { showLyrOnly(L); return; } box.innerHTML = '<p>Für eine Auswertung war die Aufnahme zu kurz. Sing mindestens ein paar Takte mit.</p>'; return; }
   clearResultMarks(); R.forEach(r => r.g.ks.forEach(k => { const el = noteEls[A.vi] && noteEls[A.vi][k]; if (el) el.classList.add('r-' + r.st); }));
   const sc = Math.round(R.reduce((a, r) => a + (r.st === 'ok' ? 1 : r.st === 'mid' ? 0.6 : 0), 0) / R.length * 100);
@@ -1173,25 +1188,38 @@ function showResult(A, L) {
   ranges.forEach(r => { const bs = []; for (let m = r.a; m <= r.b; m++) if (bars[m]) bs.push(bars[m]);
     const dv = bs.flatMap(b => b.dev), md = dv.length ? dv.reduce((x, y) => x + y, 0) / dv.length : 0, miss = bs.reduce((x, b) => x + b.miss, 0), n = bs.reduce((x, b) => x + b.n, 0);
     r.sev = bs.reduce((x, b) => x + (1 - bscore(b)) * b.n, 0); r.md = md; r.miss = miss / n; r.lyr = bs.flatMap(b => b.lyr).slice(0, 5).join(' ');
-    r.what = r.miss > 0.5 ? 'hier habe ich dich kaum gehört' : md < -25 ? `zu tief (im Schnitt ${Math.round(md)} Cent)` : md > 25 ? `zu hoch (im Schnitt +${Math.round(md)} Cent)` : 'Töne noch unsauber, mal zu hoch, mal zu tief'; });
+    r.what = r.miss > 0.5 ? 'hier habe ich dich kaum gehört' : RH ? (md < -70 ? `zu früh (im Schnitt ${Math.round(-md)} ms)` : md > 70 ? `zu spät (im Schnitt ${Math.round(md)} ms)` : 'noch ungleichmäßig, mal zu früh, mal zu spät') : md < -25 ? `zu tief (im Schnitt ${Math.round(md)} Cent)` : md > 25 ? `zu hoch (im Schnitt +${Math.round(md)} Cent)` : 'Töne noch unsauber, mal zu hoch, mal zu tief'; });
   ranges.sort((a, b) => b.sev - a.sev); const top = ranges.slice(0, 4);
   // Tipps
   const tips = [];
   if (A.voicedAll < 0.2) tips.push('Ich konnte dich kaum hören. Halte das Handy näher, sing etwas lauter – und nimm am besten Kopfhörer, damit das Mikrofon nur dich hört.');
+  if (RH) {
+    if (mean > 60) tips.push('Du kommst insgesamt eher zu spät. Atme schon vor dem Schlag ein und setz den Konsonanten leicht vor den Schlag, damit der Vokal genau auf der Zählzeit klingt.');
+    else if (mean < -60) tips.push('Du bist insgesamt eher zu früh dran. Hör auf die Begleitung und lass dir Zeit – schalte unter Weitere Einstellungen „🥁 Klick mitlaufen“ ein.');
+    const off = R.filter(r => r.st === 'bad' || r.st === 'mid');
+    if (off.length >= 3) tips.push('Sprich den Text der schwierigen Stellen erst im Rhythmus (ohne Töne) zum Klick, dann sing ihn.');
+  } else {
   if (mean < -20) tips.push('Du singst insgesamt eher zu tief. Denk die Töne „von oben“, mach den Mund innen weit (wie beim Gähnen) und atme gut ein, bevor die Phrase beginnt.');
   else if (mean > 20) tips.push('Du singst insgesamt eher zu hoch. Bleib locker im Hals, nicht drücken – lieber etwas leiser und entspannter singen.');
   const leapBad = R.filter(r => r.leap >= 5 && (r.st === 'bad' || r.st === 'mid'));
   if (leapBad.length >= 2) tips.push(`Große Tonsprünge sind noch schwierig (z. B. Takt ${[...new Set(leapBad.map(r => r.bar))].slice(0, 3).join(', ')}). Hör den Zielton vorher innerlich, spiel ihn dir mit „Töne angeben“ vor und übe die Stelle langsam in der Schleife.`);
   const drift = R.filter(r => r.drift < -30);
   if (drift.length >= 2) tips.push(`Lange Töne sinken am Ende ab (z. B. Takt ${[...new Set(drift.map(r => r.bar))].slice(0, 3).join(', ')}). Atme gleichmäßig weiter aus und halte die Spannung bis zum Schluss des Tons.`);
-  if (A.late.length) tips.push(`Einsätze kommen etwas spät (Takt ${A.late.slice(0, 4).map(l => l.bar).join(', ')}). Atme schon im Schlag vor dem Einsatz ein – „Einsätze vorzählen“ unter Weitere Einstellungen hilft dabei.`);
+  }
+  if (A.late.length && F !== 'melody') tips.push(`Einsätze kommen etwas spät (Takt ${A.late.slice(0, 4).map(l => l.bar).join(', ')}). Atme schon im Schlag vor dem Einsatz ein – „Einsätze vorzählen“ unter Weitere Einstellungen hilft dabei.`);
   if (top.length) tips.push('Übe die markierten Problemstellen einzeln: Tippe unten auf „Diese Stelle üben“ – sie läuft dann in der Schleife, etwas langsamer.');
-  if (!tips.length) tips.push('Sehr sauber gesungen! Probier als Nächstes ein schnelleres Tempo oder sing ohne Markierung in den Noten.');
+  if (!tips.length) tips.push(RH ? 'Sehr pünktlich gesungen! Probier als Nächstes ein schnelleres Tempo.' : 'Sehr sauber gesungen! Probier als Nächstes ein schnelleres Tempo oder sing ohne Markierung in den Noten.');
   const word = sc >= 85 ? 'Super!' : sc >= 65 ? 'Gut gemacht!' : sc >= 40 ? 'Ein guter Anfang!' : 'Weiter üben – das wird!';
-  box.innerHTML = `<h3 style="margin:0 0 8px">Deine Auswertung · ${esc(score.voices[A.vi].name)}</h3>
-    <div class="rsum"><div class="rscore">${sc} %</div><div><b>${word}</b><div class="hint">${R.filter(r => r.st === 'ok').length} von ${R.length} Tönen genau getroffen · Takt ${firstBar}–${lastBar}${sung.length ? ` · Tendenz: ${Math.abs(mean) < 10 ? 'genau' : mean < 0 ? 'eher zu tief' : 'eher zu hoch'}` : ''}</div></div></div>
+  const tend = !sung.length ? '' : RH ? ` · Tendenz: ${Math.abs(mean) < 40 ? 'pünktlich' : mean < 0 ? 'eher zu früh' : 'eher zu spät'}` : ` · Tendenz: ${Math.abs(mean) < 10 ? 'genau' : mean < 0 ? 'eher zu tief' : 'eher zu hoch'}`;
+  let rhLine = '';
+  if (F === 'all' && A.rh.length) { const hs = A.rh.filter(r => r.st !== 'miss'), rs = Math.round(A.rh.reduce((a, r) => a + (r.st === 'ok' ? 1 : r.st === 'mid' ? 0.6 : 0), 0) / A.rh.length * 100), rm = hs.length ? hs.reduce((a, r) => a + r.dev, 0) / hs.length : 0;
+    rhLine = `<h3 style="margin:16px 0 4px">🥁 Rhythmus</h3><div class="rsum"><div class="rscore">${rs} %</div><div><b>${rs >= 85 ? 'Sehr pünktlich!' : rs >= 60 ? 'Meist pünktlich.' : 'Noch oft neben dem Schlag.'}</b><div class="hint">${A.rh.filter(r => r.st === 'ok').length} von ${A.rh.length} Tönen pünktlich${hs.length ? ' · Tendenz: ' + (Math.abs(rm) < 40 ? 'pünktlich' : rm < 0 ? 'eher zu früh' : 'eher zu spät') : ''}. Für Details „Rhythmus“ wählen und nochmal aufnehmen.</div></div></div>`; }
+  box.innerHTML = `<h3 style="margin:0 0 8px">Deine Auswertung · ${esc(score.voices[A.vi].name)} · ${RH ? '🥁 Rhythmus' : F === 'melody' ? '🎵 Melodie' : 'alles'}</h3>
+    ${F === 'all' ? '<h3 style="margin:8px 0 4px">🎵 Melodie</h3>' : ''}
+    <div class="rsum"><div class="rscore">${sc} %</div><div><b>${word}</b><div class="hint">${R.filter(r => r.st === 'ok').length} von ${R.length} Tönen ${RH ? 'pünktlich' : 'genau getroffen'} · Takt ${firstBar}–${lastBar}${tend}</div></div></div>
     <div class="bars">${strip}</div>
-    <div class="hint">Grün = genau · Gelb = knapp daneben · Rot = ungenau · Grau = kaum gehört. Tippe auf einen Takt, um ihn zu üben. In den Noten sind deine Töne jetzt genauso eingefärbt.</div>
+    <div class="hint">${RH ? 'Grün = pünktlich · Gelb = knapp daneben · Rot = deutlich zu früh oder zu spät · Grau = kaum gehört.' : 'Grün = genau · Gelb = knapp daneben · Rot = ungenau · Grau = kaum gehört.'} Tippe auf einen Takt, um ihn zu üben. In den Noten sind deine Töne jetzt genauso eingefärbt.</div>
+    ${rhLine}
     ${L ? lyrHtml(L) : ''}
     ${top.length ? '<h3 style="margin:14px 0 4px">Diese Stellen sind noch ungenau</h3>' + top.map(r => `<div class="prob"><div><b>Takt ${r.a}${r.b > r.a ? '–' + r.b : ''}:</b> ${r.what}${r.lyr ? ` <span class="hint">„${esc(r.lyr)}“</span>` : ''}</div><div><button class="smallbtn" data-la="${r.a}" data-lb="${r.b}">🔁 Diese Stelle üben</button></div></div>`).join('') : ''}
     <h3 style="margin:14px 0 4px">Tipps</h3><ul class="tips">${tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
@@ -1224,7 +1252,7 @@ function computeWords() {
 }
 const lyrLevel = () => +$('lyrLevel').value;
 const lyrVoice = () => $('lyrOn').checked && SEL.voice >= 0 && SEL.mode !== 'listen' ? SEL.voice : -1;
-const lyrChecking = () => lyrVoice() >= 0 && SEL.mode === 'sing' && $('lyrCheck').checked && !!SR_API;
+const lyrChecking = () => SEL.voice >= 0 && SEL.mode === 'sing' && $('recOn').checked && (SEL.focus === 'all' || SEL.focus === 'text') && !!SR_API;
 function hiddenWord(w) { const L = lyrLevel(); if (!w.check) return false; return L === 1 ? w.idx % 2 === 1 : true; }
 function maskSyl(n, beats) {
   const sw = sylWord.get(n); if (!sw || !hiddenWord(sw.w)) return n.lyric;
