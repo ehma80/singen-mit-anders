@@ -54,4 +54,10 @@ jobs:
           git add -A
           if git diff --cached --quiet; then echo "Nichts Neues."; exit 0; fi
           git commit -qm "Bibliothek aktualisiert"
-          git push -q origin site
+          # Hat inzwischen „Lehrkräfte-Noten“ etwas veröffentlicht (nur Ordner lk/), darauf aufsetzen und erneut senden
+          for i in 1 2 3 4 5; do
+            git push -q origin site && exit 0
+            sleep $((i * 10))
+            git fetch -q --depth=50 origin site && git rebase -q origin/site || { git rebase --abort; exit 1; }
+          done
+          exit 1

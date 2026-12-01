@@ -412,6 +412,7 @@ def build(pdf_path, names=('Sopran', 'Alt', 'Bariton')):
     nm = len(raw['voices'][0])
     report = []
     voices = []
+    LAST_MLEN.clear()
     for vi, mlist in enumerate(raw['voices']):
         notes = []
         t = F(0)
@@ -438,6 +439,8 @@ def build(pdf_path, names=('Sopran', 'Alt', 'Bariton')):
                     notes.append(dict(t=t + tot, d=e['dur'], midi=midi, m=mi + 1,
                                       lyric=e.get('lyric'), tie=e.get('tie_start', False)))
                 tot += e['dur']
+            if vi == 0:
+                LAST_MLEN.append(tot)   # tatsächliche Taktlänge (für Taktarten ≠ 4/4, z. B. im Musiktrainer)
             if tot != 4:
                 report.append(f'{names[vi]} Takt {mi+1}: Summe {tot} statt 4')
             t += 4
@@ -448,6 +451,7 @@ def build(pdf_path, names=('Sopran', 'Alt', 'Bariton')):
 KEY = {}
 LAST_KEYS = {}
 LAST_NAMES = []
+LAST_MLEN = []
 
 
 def getstaff_key(e):

@@ -1,0 +1,49 @@
+name: Lehrkräfte-Noten
+on:
+  push:
+    branches: [main]
+    paths: ['lehrkraefte/**', 'server/lk_build.py', 'server/vecomr.py', 'server/score.py', '.github/workflows/lehrkraefte.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: lehrkraefte
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Passwort vorhanden?
+        env:
+          CHOR_PASSWORT: ${{ secrets.CHOR_PASSWORT }}
+        run: |
+          if [ -z "$CHOR_PASSWORT" ]; then echo "::error::Secret CHOR_PASSWORT fehlt."; exit 1; fi
+      - uses: actions/checkout@v4
+      - name: Seite holen (nur für Schlüssel und bisherigen Stand)
+        run: git clone --depth 1 --branch site "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" site
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Programme installieren
+        run: pip install -q pymupdf music21 pyphen cryptography
+      - name: Noten lesen
+        env:
+          CHOR_PASSWORT: ${{ secrets.CHOR_PASSWORT }}
+        run: python -W ignore server/lk_build.py lehrkraefte/eingang site out
+      - name: Veröffentlichen
+        run: |
+          # Nur den Ordner lk/ ersetzen. Läuft gleichzeitig „Stücke einsingen“, wird neu geholt und noch einmal versucht.
+          for i in 1 2 3 4 5; do
+            rm -rf pub && git clone -q --depth 1 --branch site "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pub
+            rm -rf pub/lk && cp -r out/lk pub/lk
+            cd pub
+            git config user.name "singen-mit-anders-bot"; git config user.email "singen-mit-anders-bot@users.noreply.github.com"
+            git add -A lk
+            if git diff --cached --quiet; then echo "Nichts Neues."; exit 0; fi
+            git commit -qm "Lehrkräfte-Noten aktualisiert"
+            if git push -q origin site; then exit 0; fi
+            cd ..; sleep $((i * 15))
+          done
+          exit 1
