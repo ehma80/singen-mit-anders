@@ -165,6 +165,8 @@
   #ntPic .good .nh { stroke:var(--ok); } #ntPic .bad .nh { stroke:var(--warn); } #ntPic .good .ln, #ntPic .bad .ln, #ntPic .ghost .ln { stroke-width:1; }
   #ntPic .wk { fill:#fff; stroke:#333; stroke-width:.8; } #ntPic .bk { fill:#222; }
   #ntPic .mk { fill:var(--acc); } #ntPic .mk.good { fill:var(--ok); } #ntPic .mk.bad { fill:var(--warn); }
+  #ntPic .acc { font:19px Georgia, 'Times New Roman', serif; fill:var(--ink); } #ntPic .good .acc { fill:var(--ok); } #ntPic .bad .acc { fill:var(--warn); } #ntPic .ghost .acc { fill:var(--acc); }
+  .ntans .seg button { flex:none; font-family:inherit; font-size:.95rem; min-height:40px; padding:4px 12px; }
   #ntPic .lbl { font:600 7px system-ui, sans-serif; text-anchor:middle; fill:var(--ok); }
   .ntans { display:grid; gap:6px; margin-top:10px; }
   .ntans .row { gap:6px; flex-wrap:nowrap; } .ntans button { flex:1; min-width:0; min-height:46px; padding:4px; font-size:1.1rem; font-family:Georgia, 'Times New Roman', serif; }
@@ -199,7 +201,7 @@
       <div id="pending"></div>
     </div>
   </div>
-  <div class="card" id="ntCard"><div><b>🎹 Noten-Trainer</b><div class="hint">Klaviertasten und Noten im Violinschlüssel benennen oder selbst einzeichnen (g bis e''').</div></div><button class="primary" id="ntOpen">Üben ▶</button></div>
+  <div class="card" id="ntCard"><div><b>🎹 Noten-Trainer</b><div class="hint">Klaviertasten und Noten im Violinschlüssel benennen oder selbst einzeichnen (g bis e''', auch mit ♯ und ♭).</div></div><button class="primary" id="ntOpen">Üben ▶</button></div>
   </section>
 
   <section id="trainer" class="step" hidden>
@@ -211,6 +213,7 @@
       <button data-m="mix"><b>Gemischt</b><span>Alle drei Übungen durcheinander.</span></button>
     </div>
     <div class="row s3opts">
+      <label class="small">Stufe <select id="ntLvl"><option value="basic">Grundstufe – ohne Vorzeichen, 10 Aufgaben</option><option value="adv" selected>Fortgeschritten – mit ♯ und ♭, 20 Aufgaben</option></select></label>
       <label class="small" title="Bei Noten auch die Oktave angeben, z. B. g' oder c''"><input type="checkbox" id="ntOct" checked> mit Oktave (g, g', g'' …)</label>
       <label class="small"><input type="checkbox" id="ntSound" checked> 🔊 Ton vorspielen</label>
     </div>
@@ -1392,115 +1395,148 @@ function showLyrOnly(L) {
 }
 
 
-// ---------- Noten-Trainer: Klaviertasten und Noten im Violinschlüssel (g bis e''') ----------
-const NT = { mode: 'keys', task: 0, total: 10, right: 0, cur: null, done: false, last: -1, wrong: [] };
-const NT_L = ['c', 'd', 'e', 'f', 'g', 'a', 'h'], NT_LO = 25, NT_HI = 44; // diatonische Nummer: Oktave*7 + Stufe (c' = 28)
-const ntName = d => { const o = Math.floor(d / 7), l = NT_L[d % 7]; return o <= 3 ? l : l + "'".repeat(o - 3); };
-const ntMidi = d => 12 * (Math.floor(d / 7) + 1) + [0, 2, 4, 5, 7, 9, 11][d % 7];
+// ---------- Noten-Trainer: Klaviertasten und Noten im Violinschlüssel (g bis e'''), Grundstufe und Fortgeschritten (♯/♭) ----------
+const NT = { mode: 'keys', task: 0, total: 20, right: 0, cur: null, done: false, last: '', wrong: [], acc: 0, run: 0, pick: null };
+const NT_L = ['c', 'd', 'e', 'f', 'g', 'a', 'h'], NT_LO = 25, NT_HI = 44, NT_MLO = 55, NT_MHI = 88; // diatonische Nummer: Oktave*7 + Stufe (c' = 28); g = MIDI 55, e''' = 88
+const NT_FLAME = 10; // 🔥 erst nach 10 richtigen Antworten in Folge (vorher wären es 5)
+const ntMidi = (d, a = 0) => 12 * (Math.floor(d / 7) + 1) + [0, 2, 4, 5, 7, 9, 11][d % 7] + a;
+const ntValid = (d, a) => d >= NT_LO && d <= NT_HI && ntMidi(d, a) >= NT_MLO && ntMidi(d, a) <= NT_MHI && (a === 0 || (a === 1 ? [0, 1, 3, 4, 5] : [1, 2, 4, 5, 6]).includes(d % 7));
+const ntLetter = (d, a = 0) => { const l = NT_L[d % 7]; return a === 1 ? l + 'is' : a === -1 ? ({ e: 'es', a: 'as', h: 'b' }[l] || l + 'es') : l; };
+const ntName = (d, a = 0, oct = true) => { const o = Math.floor(d / 7); return ntLetter(d, a) + (oct && o > 3 ? "'".repeat(o - 3) : ''); };
+const ntAdv = () => $('ntLvl').value === 'adv';
 const CLEF_D = "M441 -245c-23 -4 -48 -6 -76 -6c-59 0 -102 7 -130 20c-88 42 -150 93 -187 154c-26 44 -43 103 -48 176c0 6 -1 13 -1 19c0 54 15 111 45 170c29 57 65 106 110 148s96 85 153 127c-3 16 -8 46 -13 92c-4 43 -5 73 -5 89c0 117 16 172 69 257c34 54 64 82 89 82 c21 0 43 -30 69 -92s39 -115 41 -159v-15c0 -109 -21 -162 -67 -241c-13 -20 -63 -90 -98 -118c-13 -9 -25 -19 -37 -29l31 -181c8 1 18 2 28 2c58 0 102 -12 133 -35c59 -43 92 -104 98 -184c1 -7 1 -15 1 -22c0 -123 -87 -209 -181 -248c8 -57 17 -110 25 -162 c5 -31 6 -58 6 -80c0 -30 -5 -53 -14 -70c-35 -64 -88 -99 -158 -103c-5 0 -11 -1 -16 -1c-37 0 -72 10 -108 27c-50 24 -77 59 -80 105v11c0 29 7 55 20 76c18 28 45 42 79 44h6c49 0 93 -42 97 -87v-9c0 -51 -34 -86 -105 -106c17 -24 51 -36 102 -36c62 0 116 43 140 85 c9 16 13 41 13 74c0 20 -1 42 -5 67c-8 53 -18 106 -26 159zM461 939c-95 0 -135 -175 -135 -286c0 -24 2 -48 5 -71c50 39 92 82 127 128c40 53 60 100 60 140v8c-4 53 -22 81 -55 81h-2zM406 119l54 -326c73 25 110 78 110 161c0 7 0 15 -1 23c-7 95 -57 142 -151 142h-12 zM382 117c-72 -2 -128 -47 -128 -120v-7c2 -46 43 -99 75 -115c-3 -2 -7 -5 -10 -10c-70 33 -116 88 -123 172v11c0 68 44 126 88 159c23 17 49 29 78 36l-29 170c-21 -13 -52 -37 -92 -73c-50 -44 -86 -84 -109 -119c-45 -69 -67 -130 -67 -182v-13c5 -68 35 -127 93 -176 s125 -73 203 -73c25 0 50 3 75 9c-19 111 -36 221 -54 331z";
 let ntCtx = null;
-function ntTone(d) {
+function ntTone(m) {
   if (!$('ntSound').checked) return;
   try { ntCtx = ntCtx || new (window.AudioContext || window.webkitAudioContext)(); if (ntCtx.state !== 'running') ntCtx.resume();
-    const t = ntCtx.currentTime + 0.02, f = 440 * Math.pow(2, (ntMidi(d) - 69) / 12), g = ntCtx.createGain(); g.connect(ntCtx.destination);
+    const t = ntCtx.currentTime + 0.02, f = 440 * Math.pow(2, (m - 69) / 12), g = ntCtx.createGain(); g.connect(ntCtx.destination);
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.25, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 1.4);
     [1, 2, 3].forEach((h, i) => { const o = ntCtx.createOscillator(), og = ntCtx.createGain(); o.type = i ? 'sine' : 'triangle'; o.frequency.value = f * h; og.gain.value = [1, 0.35, 0.12][i]; o.connect(og); og.connect(g); o.start(t); o.stop(t + 1.5); });
   } catch {}
 }
+const ntFlames = () => +(localStorage.getItem('ntFlames') || 0);
 function ntOpen() {
   stop(); [1, 2, 3].forEach(k => $('step' + k).hidden = true); $('steps').hidden = true; $('title').hidden = $('subtitle').hidden = true; $('trainer').hidden = false; window.scrollTo(0, 0);
   if (unlockEl) try { unlockEl.play().catch(() => {}); } catch {}
   ntStart(NT.mode);
 }
+try { const l = localStorage.getItem('ntLvl'); if (l) $('ntLvl').value = l; } catch {}
 $('ntOpen').onclick = ntOpen;
 $('ntBack').onclick = () => goStep(1);
 document.querySelectorAll('#ntModes button').forEach(b => b.onclick = () => ntStart(b.dataset.m));
 $('ntOct').onchange = () => ntStart(NT.mode);
+$('ntLvl').onchange = () => { try { localStorage.setItem('ntLvl', $('ntLvl').value); } catch {} ntStart(NT.mode); };
 function ntStart(m) {
-  NT.mode = m; NT.task = 0; NT.right = 0; NT.wrong = []; NT.last = -1;
+  NT.mode = m; NT.task = 0; NT.right = 0; NT.wrong = []; NT.last = ''; NT.run = 0; NT.total = ntAdv() ? 20 : 10;
   document.querySelectorAll('#ntModes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m));
-  ntNew();
+  $('ntNext').onclick = ntNew; ntNew();
 }
+function ntScoreTxt() { $('ntScore').textContent = `✓ ${NT.right} richtig · in Folge ${NT.run}/${NT_FLAME} · 🔥 ${ntFlames()}`; }
 function ntNew() {
   if (NT.task >= NT.total) return ntSummary();
-  NT.task++; NT.done = false; NT.pick = null;
-  const kind = NT.mode === 'mix' ? ['keys', 'name', 'draw'][Math.floor(Math.random() * 3)] : NT.mode;
-  let d; do { d = NT_LO + Math.floor(Math.random() * (NT_HI - NT_LO + 1)); } while (d === NT.last || (kind === 'keys' && NT.last >= 0 && d % 7 === NT.last % 7));
-  NT.last = d; NT.cur = { kind, d };
-  $('ntProg').textContent = `Aufgabe ${NT.task} von ${NT.total}`; $('ntScore').textContent = `✓ ${NT.right} richtig`;
+  NT.task++; NT.done = false; NT.pick = null; NT.acc = 0;
+  const kind = NT.mode === 'mix' ? ['keys', 'name', 'draw'][Math.floor(Math.random() * 3)] : NT.mode, adv = ntAdv();
+  let d, a, key;
+  do {
+    if (kind === 'keys' && adv) { const m = NT_MLO + Math.floor(Math.random() * (NT_MHI - NT_MLO + 1)); d = NT_LO; while (ntMidi(d + 1) <= m) d++; a = m - ntMidi(d); }
+    else { d = NT_LO + Math.floor(Math.random() * (NT_HI - NT_LO + 1)); a = adv && Math.random() < 0.6 ? (Math.random() < 0.5 ? 1 : -1) : 0; }
+    key = kind === 'keys' ? String(ntMidi(d, a) % 12) : d + ':' + a;
+  } while (!ntValid(d, a) || key === NT.last);
+  NT.last = key; NT.cur = { kind, d, a };
+  $('ntProg').textContent = `Aufgabe ${NT.task} von ${NT.total}`; ntScoreTxt();
   $('ntFb').textContent = ''; $('ntFb').className = 'ntfb'; $('ntNext').hidden = true;
   const oct = $('ntOct').checked && kind !== 'keys';
-  if (kind === 'keys') { $('ntQ').textContent = 'Wie heißt die markierte Taste?'; ntKeys(d); }
-  else if (kind === 'name') { $('ntQ').textContent = 'Wie heißt diese Note?'; ntStaff({ note: d }); ntTone(d); }
-  else { $('ntQ').innerHTML = `Tippe diese Note in die Notenzeile: <span class="big">${esc(oct ? ntName(d) : NT_L[d % 7])}</span>`; ntStaff({ tap: true }); }
+  if (kind === 'keys') { $('ntQ').textContent = 'Wie heißt die markierte Taste?'; ntKeys(ntMidi(d, a)); }
+  else if (kind === 'name') { $('ntQ').textContent = 'Wie heißt diese Note?'; ntStaff({ note: [d, a] }); ntTone(ntMidi(d, a)); }
+  else { $('ntQ').innerHTML = `Zeichne diese Note in die Notenzeile: <span class="big">${esc(ntName(d, a, oct))}</span>`; ntStaff({ tap: true }); }
   ntAnswers(kind, oct);
 }
-// Notenzeile: Stufe s über der untersten Linie (e' = 0), Abstand 5 je Stufe
+// Notenzeile: Stufe über der untersten Linie (e' = 0), Abstand 5 je Stufe
 const NT_Y0 = 112, NT_NX = 150, ntY = d => NT_Y0 - (d - 30) * 5;
-function ntNoteSvg(d, cls) {
+function ntNoteSvg([d, a], cls) {
   let h = `<g class="${cls || ''}">`; const y = ntY(d);
-  for (let k = 28; k >= d; k -= 2) if (k < 30) h += `<line class="ln" x1="${NT_NX - 12}" x2="${NT_NX + 12}" y1="${ntY(k)}" y2="${ntY(k)}"/>`; // Hilfslinien unten (c', a)
-  for (let k = 40; k <= d; k += 2) h += `<line class="ln" x1="${NT_NX - 12}" x2="${NT_NX + 12}" y1="${ntY(k)}" y2="${ntY(k)}"/>`; // oben (a'', c''', e''')
+  for (let k = 28; k >= d; k -= 2) if (k < 30) h += `<line class="ln" x1="${NT_NX - 12}" x2="${NT_NX + 12}" y1="${ntY(k)}" y2="${ntY(k)}"/>`;
+  for (let k = 40; k <= d; k += 2) h += `<line class="ln" x1="${NT_NX - 12}" x2="${NT_NX + 12}" y1="${ntY(k)}" y2="${ntY(k)}"/>`;
+  if (a) h += `<text class="acc" x="${NT_NX - 13}" y="${y + (a === 1 ? 5.5 : 3.5)}" text-anchor="end">${a === 1 ? '♯' : '♭'}</text>`;
   return h + `<ellipse class="nh" cx="${NT_NX}" cy="${y}" rx="6.6" ry="4.4" transform="rotate(-18 ${NT_NX} ${y})"/></g>`;
 }
 function ntStaff(o) {
   const svg = $('ntPic'); svg.setAttribute('viewBox', '0 0 240 150'); NT.staffOpt = o;
   let h = ''; for (let k = 0; k < 5; k++) h += `<line class="ln" x1="10" x2="230" y1="${NT_Y0 - k * 10}" y2="${NT_Y0 - k * 10}"/>`;
   h += `<path class="clef" transform="translate(16 ${NT_Y0 - 10}) scale(0.04 -0.04)" d="${CLEF_D}"/>`;
-  if (o.note != null) h += ntNoteSvg(o.note, o.cls);
-  if (o.pick != null) h += ntNoteSvg(o.pick, o.pickCls || 'ghost');
-  if (o.show != null) h += ntNoteSvg(o.show, 'good');
+  if (o.note) h += ntNoteSvg(o.note, o.cls);
+  if (o.pick) h += ntNoteSvg(o.pick, o.pickCls || 'ghost');
+  if (o.show) h += ntNoteSvg(o.show, 'good');
   if (o.tap) h += `<rect x="60" y="0" width="180" height="150" fill="transparent" style="cursor:pointer"/>`;
   svg.innerHTML = h;
   if (o.tap && !NT.done) svg.querySelector('rect').onpointerdown = ev => {
     const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; const p = pt.matrixTransform(svg.getScreenCTM().inverse());
-    const d = Math.max(NT_LO, Math.min(NT_HI, Math.round(30 + (NT_Y0 - p.y) / 5))); NT.pick = d; ntTone(d);
-    ntStaff({ tap: true, pick: d }); $('ntAns').querySelector('#ntCheck').disabled = false;
+    NT.pick = Math.max(NT_LO, Math.min(NT_HI, Math.round(30 + (NT_Y0 - p.y) / 5))); ntDrawPick();
     $('ntFb').className = 'ntfb'; $('ntFb').textContent = 'Passt die Note? Dann „Prüfen“ tippen – oder nochmal tippen, um sie zu verschieben.';
   };
 }
-function ntKeys(d, cls) {
+function ntDrawPick() { if (NT.pick == null) return; const a = ntValid(NT.pick, NT.acc) ? NT.acc : 0; ntTone(ntMidi(NT.pick, a)); ntStaff({ tap: true, pick: [NT.pick, NT.acc] }); $('ntCheck').disabled = false; }
+function ntKeys(m, cls) { // Klaviatur g bis e''', markierte Taste per MIDI-Nummer
   const svg = $('ntPic'), n = NT_HI - NT_LO + 1, W = 11, x0 = 10, H = 62, y0 = 30; svg.setAttribute('viewBox', `0 0 ${x0 * 2 + n * W} ${y0 + H + 18}`);
-  let h = '';
-  for (let i = 0; i < n; i++) h += `<rect class="wk" x="${x0 + i * W}" y="${y0}" width="${W}" height="${H}" rx="1.5"/>`;
-  for (let i = 0; i < n - 1; i++) { const l = (NT_LO + i) % 7; if (l !== 2 && l !== 6) h += `<rect class="bk" x="${x0 + (i + 1) * W - 3.4}" y="${y0}" width="6.8" height="${H * 0.6}" rx="1"/>`; }
-  const i = d - NT_LO, cx = x0 + i * W + W / 2;
-  h += `<circle class="mk ${cls || ''}" cx="${cx}" cy="${y0 + H - 9}" r="3.6"/>`;
-  if (cls) h += `<text class="lbl" x="${cx}" y="${y0 + H + 10}">${NT_L[d % 7]}</text>`;
+  let h = '', mark = null;
+  for (let i = 0; i < n; i++) { h += `<rect class="wk" x="${x0 + i * W}" y="${y0}" width="${W}" height="${H}" rx="1.5"/>`; if (ntMidi(NT_LO + i) === m) mark = [x0 + i * W + W / 2, y0 + H - 9, NT_L[(NT_LO + i) % 7]]; }
+  for (let i = 0; i < n - 1; i++) { const l = (NT_LO + i) % 7; if (l !== 2 && l !== 6) { const x = x0 + (i + 1) * W; h += `<rect class="bk" x="${x - 3.4}" y="${y0}" width="6.8" height="${H * 0.6}" rx="1"/>`; if (ntMidi(NT_LO + i) + 1 === m) mark = [x, y0 + H * 0.6 - 6, ntLetter(NT_LO + i, 1) + '/' + ntLetter(NT_LO + i + 1, -1)]; } }
+  if (mark) { h += `<circle class="mk ${cls || ''}" cx="${mark[0]}" cy="${mark[1]}" r="3.4"/>`; if (cls) h += `<text class="lbl" x="${mark[0]}" y="${y0 + H + 10}">${mark[2]}</text>`; }
   svg.innerHTML = h;
 }
+function ntAccSeg(onchg) { // Vorzeichen-Wahl für Benennen/Einzeichnen in der Fortgeschrittenen-Stufe
+  if (!ntAdv()) return '';
+  setTimeout(() => document.querySelectorAll('#ntAcc button').forEach(b => b.onclick = () => { if (NT.done) return; NT.acc = +b.dataset.a; document.querySelectorAll('#ntAcc button').forEach(x => x.setAttribute('aria-pressed', x === b)); onchg(); }));
+  return `<div class="row" style="justify-content:center"><span class="seg" id="ntAcc"><button data-a="0" aria-pressed="true">ohne</button><button data-a="1" aria-pressed="false">♯ Kreuz</button><button data-a="-1" aria-pressed="false">♭ B</button></span></div>`;
+}
 function ntAnswers(kind, oct) {
-  const box = $('ntAns');
-  if (kind === 'draw') { box.innerHTML = '<div class="row" style="justify-content:center"><button class="primary" id="ntCheck" disabled style="flex:0 1 240px">Prüfen ✓</button></div>'; $('ntCheck').onclick = () => ntCheck(NT.pick); return; }
+  const box = $('ntAns'), adv = ntAdv();
+  if (kind === 'draw') {
+    box.innerHTML = ntAccSeg(ntDrawPick) + '<div class="row" style="justify-content:center"><button class="primary" id="ntCheck" disabled style="flex:0 1 240px">Prüfen ✓</button></div>';
+    $('ntCheck').onclick = () => ntCheck({ d: NT.pick, a: NT.acc }); return;
+  }
+  if (kind === 'keys') {
+    const nat = [0, 1, 2, 3, 4, 5, 6].map(l => `<button data-pc="${[0, 2, 4, 5, 7, 9, 11][l]}">${NT_L[l]}</button>`).join('');
+    const blk = adv ? '<div class="row">' + [[0, 1], [1, 3], [3, 6], [4, 8], [5, 10]].map(([l, pc]) => `<button data-pc="${pc}" style="font-size:.95rem">${ntLetter(l, 1)}/${ntLetter(l + 1, -1)}</button>`).join('') + '</div>' : '';
+    box.innerHTML = `<div class="row">${nat}</div>${blk}`;
+    box.querySelectorAll('button').forEach(b => b.onclick = () => ntCheck({ pc: +b.dataset.pc }, b)); return;
+  }
   const rows = oct ? [[25, 26, 27], [28, 29, 30, 31, 32, 33, 34], [35, 36, 37, 38, 39, 40, 41], [42, 43, 44]] : [[28, 29, 30, 31, 32, 33, 34]];
-  box.innerHTML = rows.map(r => '<div class="row">' + r.map(d => `<button data-d="${d}">${esc(oct ? ntName(d) : NT_L[d % 7])}</button>`).join('') + '</div>').join('');
-  box.querySelectorAll('button').forEach(b => b.onclick = () => ntCheck(+b.dataset.d, b));
+  const label = () => box.querySelectorAll('button[data-d]').forEach(b => { const d = +b.dataset.d, ok = oct ? ntValid(d, NT.acc) : ntValid(d % 7 + 28, NT.acc) || ntValid(d % 7 + 35, NT.acc); b.textContent = ntName(d, NT.acc, oct); b.disabled = !ok; });
+  box.innerHTML = ntAccSeg(label) + rows.map(r => '<div class="row">' + r.map(d => `<button data-d="${d}"></button>`).join('') + '</div>').join('');
+  label();
+  box.querySelectorAll('button[data-d]').forEach(b => b.onclick = () => ntCheck({ d: +b.dataset.d, a: NT.acc }, b));
 }
 function ntCheck(ans, btn) {
-  if (NT.done || ans == null) return; NT.done = true;
-  const { kind, d } = NT.cur, oct = $('ntOct').checked && kind !== 'keys';
-  const ok = kind === 'draw' ? (oct ? ans === d : ans % 7 === d % 7) : (oct ? ans === d : ans % 7 === d % 7);
-  if (ok) NT.right++; else NT.wrong.push(NT.cur);
-  const nm = oct ? ntName(d) : NT_L[d % 7];
-  if (kind === 'keys') { ntKeys(d, ok ? 'good' : 'bad'); ntTone(d); }
-  else if (kind === 'name') ntStaff({ note: d, cls: ok ? 'good' : 'bad' });
-  else { ntStaff({ pick: ans, pickCls: ok ? 'good' : 'bad', show: ok ? null : (oct ? d : ntNearest(ans, d)) }); if (!ok) ntTone(d); }
+  if (NT.done || (ans.d == null && ans.pc == null)) return; NT.done = true;
+  const { kind, d, a } = NT.cur, oct = $('ntOct').checked && kind !== 'keys', m = ntMidi(d, a);
+  const ok = kind === 'keys' ? ans.pc === m % 12 : ans.a === a && (oct ? ans.d === d : ans.d % 7 === d % 7);
+  if (ok) { NT.right++; NT.run++; if (NT.run >= NT_FLAME) { NT.run = 0; try { localStorage.setItem('ntFlames', ntFlames() + 1); } catch {} } } else { NT.run = 0; NT.wrong.push(NT.cur); }
+  const nm = kind === 'keys' ? (a ? ntLetter(d, a) + ' oder ' + ntLetter(d + 1, -1) : ntLetter(d)) : ntName(d, a, oct);
+  if (kind === 'keys') { ntKeys(m, ok ? 'good' : 'bad'); ntTone(m); }
+  else if (kind === 'name') ntStaff({ note: [d, a], cls: ok ? 'good' : 'bad' });
+  else { ntStaff({ pick: [ans.d, ans.a], pickCls: ok ? 'good' : 'bad', show: ok ? null : [oct ? d : ntNearest(ans.d, d), a] }); if (!ok) ntTone(m); }
   if (btn) btn.classList.add(ok ? 'good' : 'bad');
-  if (!ok && kind !== 'draw') { const want = [...$('ntAns').querySelectorAll('button')].find(b => oct ? +b.dataset.d === d : +b.dataset.d % 7 === d % 7); if (want) want.classList.add('good'); }
+  if (!ok && kind === 'keys') { const w = $('ntAns').querySelector(`button[data-pc="${m % 12}"]`); if (w) w.classList.add('good'); }
+  let hint = '';
+  if (!ok && kind !== 'keys') {
+    if (ans.d % 7 === d % 7 && ans.a === a) hint = ' Der Buchstabe stimmt, aber die Oktave nicht.';
+    else if (ans.d % 7 === d % 7 && (!oct || ans.d === d)) hint = a ? ` Die Stufe stimmt, aber ${a === 1 ? 'das Kreuz (♯ → -is)' : 'das B (♭ → -es)'} fehlt bzw. passt nicht.` : ' Die Stufe stimmt, aber hier steht kein Vorzeichen.';
+  }
   $('ntFb').className = 'ntfb ' + (ok ? 'good' : 'bad');
-  $('ntFb').textContent = ok ? ['Richtig!', 'Super!', 'Genau!', 'Stimmt!'][Math.floor(Math.random() * 4)] + ` Das ist ${nm}.` : kind === 'draw' ? `Nicht ganz – ${nm} sitzt hier (grün).` + (!oct || ans % 7 !== d % 7 ? '' : ' Der Buchstabe stimmt, aber die Oktave nicht.') : `Leider falsch – das ist ${nm}.` + (oct && ans % 7 === d % 7 ? ' Der Buchstabe stimmt, aber die Oktave nicht.' : '');
-  $('ntScore').textContent = `✓ ${NT.right} richtig`;
+  $('ntFb').textContent = (ok ? ['Richtig!', 'Super!', 'Genau!', 'Stimmt!'][Math.floor(Math.random() * 4)] + ` Das ist ${nm}.` : kind === 'draw' ? `Nicht ganz – ${nm} sitzt hier (grün).` : `Leider falsch – das ist ${nm}.`) + hint + (ok && NT.run === 0 ? ' 🔥 Neue Flamme!' : '');
+  ntScoreTxt();
   $('ntNext').hidden = false; $('ntNext').textContent = NT.task >= NT.total ? 'Ergebnis ansehen ▶' : 'Weiter ▶'; $('ntNext').focus({ preventScroll: true });
 }
 function ntNearest(ans, d) { let best = d; for (let k = d % 7 + 21; k <= NT_HI; k += 7) if (k >= NT_LO && Math.abs(k - ans) < Math.abs(best - ans)) best = k; return best; } // ohne Oktave: nächstgelegene richtige Note zeigen
-$('ntNext').onclick = ntNew;
 function ntSummary() {
   const pct = Math.round(100 * NT.right / NT.total);
   $('ntProg').textContent = 'Fertig!'; $('ntQ').textContent = `${NT.right} von ${NT.total} richtig – ` + (pct >= 90 ? 'super, das sitzt!' : pct >= 70 ? 'gut gemacht!' : 'weiter üben, das wird!');
   $('ntPic').innerHTML = ''; $('ntPic').setAttribute('viewBox', '0 0 240 1');
   const oct = $('ntOct').checked;
-  $('ntAns').innerHTML = NT.wrong.length ? '<p class="hint" style="margin:0">Noch üben: ' + NT.wrong.map(w => esc(w.kind === 'keys' || !oct ? NT_L[w.d % 7] : ntName(w.d))).join(', ') + '</p>' : '';
-  $('ntFb').textContent = ''; $('ntNext').hidden = false; $('ntNext').textContent = 'Nochmal 10 Aufgaben ▶'; $('ntNext').onclick = () => { $('ntNext').onclick = ntNew; ntStart(NT.mode); };
+  $('ntAns').innerHTML = (NT.wrong.length ? '<p class="hint" style="margin:0">Noch üben: ' + NT.wrong.map(w => esc(w.kind === 'keys' ? (w.a ? ntLetter(w.d, 1) + '/' + ntLetter(w.d + 1, -1) : ntLetter(w.d)) : ntName(w.d, w.a, oct))).join(', ') + '</p>' : '') +
+    `<p class="hint" style="margin:6px 0 0">🔥 Eine Flamme gibt es für ${NT_FLAME} richtige Antworten hintereinander. Du hast insgesamt ${ntFlames()}.</p>`;
+  $('ntFb').textContent = ''; $('ntNext').hidden = false; $('ntNext').textContent = `Nochmal ${NT.total} Aufgaben ▶`; $('ntNext').onclick = () => ntStart(NT.mode);
 }
 
 init();
