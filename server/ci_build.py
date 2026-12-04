@@ -6,6 +6,7 @@ import sys, os, re, json, hashlib, shutil, tempfile, tarfile, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_library as bl
 import chorcrypt as cc
+import texte as tx
 
 noten, site, upload_url = sys.argv[1], sys.argv[2], (sys.argv[3] if len(sys.argv) > 3 else '')
 PW = os.environ.get('CHOR_PASSWORT', '')
@@ -21,10 +22,25 @@ if PW and os.path.exists(libp + '.bin'):
 lib = json.load(open(libp)) if os.path.exists(libp) else []
 have = {x['id']: x for x in lib}
 wanted = {}
+extra_texts = []  # fertige Liedtexte für den Texttrainer (noten/*.liedtext.json.pkenc oder .enc)
 tmp = tempfile.mkdtemp()
 for f in sorted(os.listdir(noten)):
     fl = f.lower()
     src = os.path.join(noten, f)
+    if '.liedtext.json' in fl:
+        tid = re.sub(r'[^a-z0-9]+', '-', f[:fl.index('.liedtext.json')].lower()).strip('-') or 'lied'
+        try:
+            raw = open(src, 'rb').read()
+            if fl.endswith('.pkenc'):
+                raw = cc.pk_decrypt(raw, priv) if priv else None
+            elif fl.endswith('.enc'):
+                raw = cc.decrypt_with_password(raw, PW) if PW else None
+            if raw is None:
+                print('Übersprungen (kein CHOR_PASSWORT gesetzt):', f); continue
+            extra_texts.append(tx.valid_extra(json.loads(raw.decode('utf-8')), 'text-' + tid)); print('Liedtext:', f)
+        except Exception as e:
+            print('FEHLER: Liedtext nicht lesbar', f, e)
+        continue
     if fl.endswith('.enc'):
         if not PW:
             print('Übersprungen (kein CHOR_PASSWORT gesetzt):', f); continue
@@ -83,6 +99,32 @@ for x in list(lib):
 json.dump(lib, open(libp, 'w'), ensure_ascii=False, indent=1)
 # Öffentliche Titelliste (nur Titel und Stimmen, keine Noten/Aufnahmen) für die Startseite des Singtrainers
 json.dump([dict(id=x['id'], title=x['title'], voices=x.get('voices', [])) for x in lib], open(os.path.join(site, 'titles.json'), 'w'), ensure_ascii=False)
+# Liedtexte für den Texttrainer des Musiktrainers: aus jedem Stück pro Stimme + fertige Liedtexte
+texts = []
+for x in lib:
+    sp = os.path.join(site, 'songs', x['id'], 'song.json')
+    try:
+        if os.path.exists(sp + '.bin') and PW:
+            j = json.loads(cc.decrypt_with_password(open(sp + '.bin', 'rb').read(), PW))
+        elif os.path.exists(sp):
+            j = json.load(open(sp))
+        else:
+            continue
+        t = tx.from_score(x['id'], j['score'])
+        if t:
+            texts.append(t)
+    except Exception as e:
+        print('Liedtext von', x['id'], 'nicht erstellt:', e)
+texts += extra_texts
+tp = os.path.join(site, 'texte.json')
+for old in (tp, tp + '.bin'):
+    if os.path.exists(old):
+        os.unlink(old)
+if PW:
+    open(tp + '.bin', 'wb').write(cc.encrypt(json.dumps(texts, ensure_ascii=False).encode('utf-8'), key, salt))
+else:
+    json.dump(texts, open(tp, 'w'), ensure_ascii=False)
+print('Liedtexte für den Texttrainer:', ', '.join(t['titel'] for t in texts) or '–')
 if PW:
     open(libp + '.bin', 'wb').write(cc.encrypt(open(libp, 'rb').read(), key, salt))
     os.unlink(libp)
