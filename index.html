@@ -151,7 +151,7 @@
   .homebtn { display:inline-flex; align-items:center; min-height:40px; padding:6px 14px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--ink); text-decoration:none; font-weight:600; font-size:.92rem; white-space:nowrap; }
   .homebtn:hover { border-color:var(--acc); }
   /* Noten-Trainer */
-  #ntCard { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  #ntCard, #ttCard { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
   #trainer .ntmodes { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; margin:8px 0 12px; }
   #trainer .ntmodes button { text-align:left; display:grid; gap:2px; padding:10px 12px; border-radius:14px; border-width:2px; }
   #trainer .ntmodes button span { color:var(--mute); font-size:.85rem; }
@@ -201,6 +201,7 @@
       <div id="pending"></div>
     </div>
   </div>
+  <div class="card" id="ttCard"><div><b>📝 Texttrainer</b><div class="hint">Den Liedtext deiner Stimme auswendig lernen: Zeile für Zeile, Strophe für Strophe – im Musiktrainer, ohne nochmal das Passwort einzugeben.</div></div><button class="primary" id="ttOpen">Lernen ▶</button></div>
   <div class="card" id="ntCard"><div><b>🎹 Noten-Trainer</b><div class="hint">Klaviertasten und Noten im Violinschlüssel benennen oder selbst einzeichnen (g bis e''', auch mit ♯ und ♭).</div></div><button class="primary" id="ntOpen">Üben ▶</button></div>
   </section>
 
@@ -401,8 +402,20 @@ async function cfetch(url) {
   if (!r.ok) return r;
   return new Response(await decryptBlob(await r.arrayBuffer(), siteKey));
 }
+// Schlüssel aus dem Musiktrainer (musik.grammarbox.de → „Unsere Lieder“ → Üben mit Noten): #<lied>&k=<schlüssel>, nur im Fragment, geht an keinen Server
+function takeHashKey() {
+  const m = location.hash.match(/(^#|&)k=([A-Za-z0-9_-]+)/); if (!m) return null;
+  const rest = location.hash.replace(/(^#|&)k=[A-Za-z0-9_-]+/, '$1').replace(/^#&/, '#').replace(/&$/, '');
+  history.replaceState(null, '', location.pathname + location.search + (rest === '#' ? '' : rest));
+  return m[2].replace(/-/g, '+').replace(/_/g, '/');
+}
 async function unlock() {
   cryptoCfg = await (await fetch('crypto.json', { cache: 'no-cache' })).json();
+  const handed = takeHashKey();
+  if (handed) try {
+    const key = await crypto.subtle.importKey('raw', b64d(handed + '==='.slice((handed.length + 3) % 4)), 'AES-GCM', true, ['encrypt', 'decrypt']);
+    if (new TextDecoder().decode(await decryptBlob(b64d(cryptoCfg.check), key)) === 'chorprobe-ok') { siteKey = key; try { localStorage.setItem('chorKey', b64e(new Uint8Array(await crypto.subtle.exportKey('raw', key)))); } catch {} return; }
+  } catch {}
   try {
     const saved = localStorage.getItem('chorKey');
     if (saved) {
@@ -424,6 +437,12 @@ async function unlock() {
   });
 }
 
+// Texttrainer im Musiktrainer: Schlüssel im Fragment mitgeben, damit dort kein zweites Passwort nötig ist
+document.getElementById('ttOpen').onclick = async () => {
+  let k = '';
+  try { if (siteKey) k = b64e(new Uint8Array(await crypto.subtle.exportKey('raw', siteKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch {}
+  location.href = 'https://musik.grammarbox.de/' + (k ? '#chorkey=' + k : '');
+};
 // ---------- library ----------
 let library = [], curSongId = null;
 async function init() {
