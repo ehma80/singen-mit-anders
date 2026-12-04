@@ -124,6 +124,8 @@ if PW:
     open(tp + '.bin', 'wb').write(cc.encrypt(json.dumps(texts, ensure_ascii=False).encode('utf-8'), key, salt))
 else:
     json.dump(texts, open(tp, 'w'), ensure_ascii=False)
+# öffentliche Titelliste der Liedtexte (nur Titel, kein Text) für die Startseite des Musiktrainers
+json.dump([dict(id=t['id'], titel=t['titel']) for t in texts], open(os.path.join(site, 'texttitles.json'), 'w'), ensure_ascii=False)
 print('Liedtexte für den Texttrainer:', ', '.join(t['titel'] for t in texts) or '–')
 if PW:
     open(libp + '.bin', 'wb').write(cc.encrypt(open(libp, 'rb').read(), key, salt))
