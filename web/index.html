@@ -1362,6 +1362,7 @@ let curBeats = 0;
 // ---------- Schritte: Lied → Stimme → Übungsart → Vollbild ----------
 const SEL = { voice: null, mode: 'sing', snd: 'piano', focus: 'all' };
 function goStep(n) {
+  stop();  // zurück zu den Schritten: Wiedergabe anhalten
   if (n >= 2 && !score) n = 1; if (n === 3 && SEL.voice == null) n = 2;
   [1, 2, 3].forEach(k => $('step' + k).hidden = k !== n); $('trainer').hidden = true; $('steps').hidden = false; $('title').hidden = $('subtitle').hidden = false;
   document.querySelectorAll('#steps button').forEach(b => { const k = +b.dataset.step; b.setAttribute('aria-current', k === n ? 'step' : 'false'); b.disabled = (k >= 2 && !score) || (k === 3 && SEL.voice == null); });
@@ -1433,8 +1434,10 @@ async function recStart() {
 }
 // Mikrofon schließen, sobald die App verlassen wird: laufende Aufnahme wird beendet und ausgewertet
 function releaseMic() { if (REC.active || LYR.active) { stop(); return; } if (REC.stream) { try { REC.stream.getTracks().forEach(t => t.stop()); } catch {} REC.stream = null; } }
-document.addEventListener('visibilitychange', () => { if (document.hidden) releaseMic(); });
-window.addEventListener('pagehide', releaseMic);
+// Seite/App verlassen: Mikrofon aus und Wiedergabe sofort anhalten (läuft sonst im Hintergrund weiter)
+function leavePage() { releaseMic(); stop(); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) leavePage(); });
+window.addEventListener('pagehide', leavePage);
 function yin(b, sr) {
   let r = 0; for (let i = 0; i < b.length; i++) r += b[i] * b[i]; if (Math.sqrt(r / b.length) < 0.0012) return null;
   const W = b.length >> 1, tMin = Math.floor(sr / 1000), tMax = Math.min(W - 1, Math.floor(sr / 70)), d = new Float32Array(tMax + 1);
