@@ -143,9 +143,21 @@ ad = os.path.join(site, 'aufnahmen'); os.makedirs(ad, exist_ok=True)
 ajp = os.path.join(site, 'aufnahmen.json')
 alt = {x['id']: x for x in (json.load(open(ajp)) if os.path.exists(ajp) else [])}
 alist = []
+normt = lambda t: re.sub(r'[^a-z0-9äöüß]+', '', str(t).lower())
+def song_score(sid):
+    sp = os.path.join(site, 'songs', sid, 'song.json')
+    try:
+        if os.path.exists(sp + '.bin') and PW:
+            return json.loads(cc.decrypt_with_password(open(sp + '.bin', 'rb').read(), PW))['score']
+        if os.path.exists(sp):
+            return json.load(open(sp))['score']
+    except Exception as e:
+        print('Noten für den Abgleich nicht lesbar:', sid, e)
+    return None
 for aid, (base, typ, src, fl) in sorted(aufn.items()):
     h = hashlib.sha1(open(src, 'rb').read()).hexdigest()[:12]
     out = os.path.join(ad, aid + '.bin')
+    raw = None
     if not (alt.get(aid, {}).get('src') == h and os.path.exists(out)):
         try:
             raw = open(src, 'rb').read()
@@ -153,7 +165,29 @@ for aid, (base, typ, src, fl) in sorted(aufn.items()):
             open(out, 'wb').write(cc.encrypt(raw, key, salt)); print('Aufnahme:', base)
         except Exception as e:
             print('FEHLER: Aufnahme nicht lesbar', base, e); continue
-    alist.append(dict(id=aid, titel=base.replace('_', ' '), type=typ, src=h))
+    entry = dict(id=aid, titel=base.replace('_', ' '), type=typ, src=h)
+    # Gleiches Lied mit Noten? Dann automatisch Takt für Takt abgleichen (für mitlaufende Noten)
+    song = next((x for x in lib if x['id'] == aid or normt(x['title']) == normt(base)), None)
+    if song:
+        key_sync = h + ':' + str(song.get('source', ''))
+        old = alt.get(aid, {})
+        if old.get('sync_key') == key_sync and old.get('takte'):
+            entry.update(lied=song['id'], takte=old['takte'], sync_key=key_sync)
+        else:
+            sc = song_score(song['id'])
+            if sc:
+                try:
+                    import aufsync
+                    if raw is None:
+                        raw = cc.decrypt_with_password(open(out, 'rb').read(), PW)
+                    tf = os.path.join(tmp, aid + os.path.splitext(fl.replace('.pkenc', '').replace('.enc', ''))[1])
+                    open(tf, 'wb').write(raw)
+                    pts, info = aufsync.sync(aufsync.load_audio(tf), sc, sc['tempo'], bool(sc.get('swing')), sc['measures'], sc.get('beats', 4))
+                    entry.update(lied=song['id'], takte=[p[1] for p in pts], sync_key=key_sync)
+                    print('Abgleich mit den Noten:', base, info)
+                except Exception as e:
+                    print('Abgleich nicht möglich:', base, e)
+    alist.append(entry)
 for f in os.listdir(ad):
     if f[:-4] not in aufn:
         os.unlink(os.path.join(ad, f)); print('Aufnahme entfernt:', f)
