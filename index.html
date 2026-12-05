@@ -395,6 +395,18 @@ async function tryPassword(pw) {
   try { const t = new TextDecoder().decode(await decryptBlob(b64d(cryptoCfg.check), key)); return t === 'chorprobe-ok' ? key : null; }
   catch { return null; }
 }
+// Passwort, das eine Lehrkraft im Musiktrainer (Lehrkräfte-Bereich) festlegt: dort liegt der Seiten-Schlüssel, mit diesem Passwort verschlüsselt.
+// Das ursprüngliche Passwort (GitHub-Secret) gilt weiter und wird fürs Hochladen gebraucht.
+const ZUGANG_URL = 'https://grammarbox.de/musiktrainer/sync.php?code=unsere_lieder';
+async function tryZugang(pw) {
+  try {
+    const r = await fetch(ZUGANG_URL + '&t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return null;
+    const z = ((await r.json()).paket || {}).zugang; if (!z || !z.wrap) return null;
+    const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(z.iv) }, await deriveKey(pw, b64d(z.salt), z.iter || 150000), b64d(z.wrap));
+    const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', true, ['encrypt', 'decrypt']);
+    return new TextDecoder().decode(await decryptBlob(b64d(cryptoCfg.check), key)) === 'chorprobe-ok' ? key : null;
+  } catch { return null; }
+}
 // fetch() replacement: in encrypted mode loads "<url>.bin" and returns the decrypted content as a Response
 async function cfetch(url) {
   if (!ENC) return fetch(url);
@@ -428,9 +440,10 @@ async function unlock() {
   await new Promise(done => {
     $('gateForm').onsubmit = async ev => {
       ev.preventDefault(); $('gateMsg').textContent = 'Prüfe …';
-      const pw = $('gatePw').value, key = await tryPassword(pw);
+      const pw = $('gatePw').value, orig = await tryPassword(pw) || (pw.trim() !== pw ? await tryPassword(pw.trim()) : null);
+      const key = orig || await tryZugang(pw) || (pw.trim() !== pw ? await tryZugang(pw.trim()) : null);
       if (!key) { $('gateMsg').textContent = 'Das Passwort stimmt nicht.'; return; }
-      siteKey = key; sessionStorage.setItem('chorPw', pw);
+      siteKey = key; if (orig) sessionStorage.setItem('chorPw', pw.trim());
       try { localStorage.setItem('chorKey', b64e(new Uint8Array(await crypto.subtle.exportKey('raw', key)))); } catch {}
       g.hidden = true; done();
     };
