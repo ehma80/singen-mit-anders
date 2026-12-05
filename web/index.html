@@ -244,6 +244,7 @@
       <button class="mode" data-mode="sing"><b>🎤 Ich singe</b><span>Deine Stimme ist stumm – du singst sie selbst. Sie läuft als Markierung in den Noten mit.</span></button>
       <button class="mode" data-mode="solo"><b>🔊 Solo</b><span>Deine Stimme ist lauter, alle anderen sind halb so laut – gut zum Lernen.</span></button>
       <button class="mode" data-mode="listen"><b>🎧 Nur anhören</b><span>Alle Stimmen gleich laut, zum Kennenlernen des Stücks.</span></button>
+      <button class="mode" data-mode="orig" id="modeOrig" hidden><b>📖 Nur zuhören und mitlesen</b><span>Die echte Aufnahme läuft, die Noten blättern automatisch mit.</span></button>
     </div>
     <label class="recopt" id="recWrap"><input type="checkbox" id="recOn"><span><b>🎙 Mich aufnehmen und auswerten lassen</b><small>Die anderen Stimmen laufen leise im Hintergrund. Danach bekommst du Tipps, welche Stellen noch ungenau sind. Am besten mit Kopfhörern. Die Aufnahme bleibt auf deinem Gerät.</small></span></label>
     <div class="lyropts" id="focusRow" hidden><span class="small"><b>Worauf soll ich achten?</b></span><span class="seg" id="focus3"><button data-f="all">alles</button><button data-f="melody">Melodie</button><button data-f="rhythm">Rhythmus</button><button data-f="text">Text</button></span><span class="hint" id="focusHint"></span></div>
@@ -338,7 +339,7 @@
       <button class="primary" id="fPlay" aria-label="Abspielen"></button>
       <button id="fStop" aria-label="Stopp und zum Anfang">⏹<span>Stopp</span></button>
       <span class="meas" id="fMeas"></span><span id="recDot">REC</span>
-      <button id="fOrig" hidden aria-pressed="false" aria-label="Original-Aufnahme an oder aus">🎧<span>Original</span></button>
+      <button id="fOrig" hidden aria-pressed="false" aria-label="Nur zuhören und mitlesen: Original-Aufnahme an oder aus">🎧<span>Zuhören &amp;<br>mitlesen</span></button>
       <button id="fExit" aria-label="Vollbild verlassen">✕<span>Schließen</span></button>
     </div>
   </div>
@@ -770,7 +771,9 @@ async function origSetup() {
   if (ORIG.url) { URL.revokeObjectURL(ORIG.url); ORIG.url = ''; }
   const L = LIBMODE ? await origList() : [];
   ORIG.entry = (Array.isArray(L) ? L : []).find(x => x && x.lied === curSongId && Array.isArray(x.takte) && x.takte.length > 1) || null;
-  $('fOrig').hidden = $('origBtn').hidden = !ORIG.entry; origUi();
+  $('fOrig').hidden = $('origBtn').hidden = $('modeOrig').hidden = !ORIG.entry;
+  if (!ORIG.entry && SEL.mode === 'orig') SEL.mode = 'listen';
+  origUi(); try { if (score && !$('step3').hidden) renderStep3(); } catch {}
 }
 function origUi() {
   [$('fOrig'), $('origBtn')].forEach(b => b.setAttribute('aria-pressed', String(ORIG.on)));
@@ -797,6 +800,7 @@ async function origToggle() {
     } catch { status('Die Original-Aufnahme ließ sich nicht laden. Bitte Internet prüfen.', true); return; }
   }
   ORIG.on = !ORIG.on; origUi();
+  if (ORIG.on) SEL.mode = 'orig'; else if (SEL.mode === 'orig') SEL.mode = 'listen';
   if (ORIG.on) {
     if (!ORIG.el) { ORIG.el = new Audio(); ORIG.el.preload = 'auto'; }
     if (ORIG.el.src !== ORIG.url) ORIG.el.src = ORIG.url;
@@ -1193,9 +1197,9 @@ $('listenOnly').onclick = () => { SEL.voice = -1; SEL.mode = 'listen'; goStep(3)
 function renderStep3() {
   const v = SEL.voice >= 0 ? score.voices[SEL.voice].name : null;
   $('s3sub').textContent = score.title + ' · ' + (v ? 'Stimme ' + v : 'alle Stimmen');
-  document.querySelectorAll('#modes .mode').forEach(b => { const m = b.dataset.mode; b.disabled = !v && m !== 'listen'; b.setAttribute('aria-pressed', m === SEL.mode); });
+  document.querySelectorAll('#modes .mode').forEach(b => { const m = b.dataset.mode; b.disabled = !v && m !== 'listen' && m !== 'orig'; b.setAttribute('aria-pressed', m === SEL.mode); });
   $('recWrap').hidden = SEL.mode !== 'sing'; $('recWrap').classList.toggle('on', $('recOn').checked);
-  $('lyrWrap').hidden = !v || SEL.mode === 'listen'; $('lyrWrap').classList.toggle('on', $('lyrOn').checked);
+  $('lyrWrap').hidden = !v || SEL.mode === 'listen' || SEL.mode === 'orig'; $('lyrWrap').classList.toggle('on', $('lyrOn').checked);
   $('lyrOpts').hidden = $('lyrWrap').hidden || !$('lyrOn').checked;
   if (!SR_API && SEL.focus === 'text') SEL.focus = 'all';
   $('focusRow').hidden = $('recWrap').hidden || !$('recOn').checked;
@@ -1203,7 +1207,7 @@ function renderStep3() {
   $('focusHint').textContent = { all: 'Melodie, Rhythmus' + (SR_API ? ' und Text' : '') + ' werden ausgewertet.', melody: 'Ich prüfe, ob du die Töne genau triffst.', rhythm: 'Ich prüfe, ob deine Töne pünktlich kommen.', text: 'Ich höre nur auf den Liedtext – sing deutlich. Tipp: „📝 Text auswendig lernen“ dazu einschalten.' }[SEL.focus] + (SR_API ? '' : ' (Textprüfung geht in diesem Browser nicht – Safari oder Chrome nehmen.)');
   maskKey = ''; tracks.forEach(t => t.lastK = null);
   document.querySelectorAll('#sound3 button').forEach(b => b.setAttribute('aria-pressed', b.dataset.snd === SEL.snd));
-  $('goBtn').textContent = SEL.mode === 'sing' && $('recOn').checked ? '🎙 Los geht\'s – aufnehmen und singen!' : 'Los geht\'s – ' + (SEL.mode === 'listen' ? 'anhören!' : 'singen!') + ' ▶';
+  $('goBtn').textContent = SEL.mode === 'sing' && $('recOn').checked ? '🎙 Los geht\'s – aufnehmen und singen!' : 'Los geht\'s – ' + (SEL.mode === 'listen' || SEL.mode === 'orig' ? 'anhören!' : 'singen!') + ' ▶';
 }
 document.querySelectorAll('#modes .mode').forEach(b => b.onclick = () => { SEL.mode = b.dataset.mode; renderStep3(); });
 document.querySelectorAll('#sound3 button').forEach(b => b.onclick = () => { SEL.snd = b.dataset.snd; renderStep3(); });
@@ -1218,6 +1222,7 @@ function applySelection() {
 }
 async function startPractice(fromLoop) {
   await unlockAudio(); applySelection(); clearResultMarks();
+  if ((SEL.mode === 'orig') !== ORIG.on) { await origToggle(); if ((SEL.mode === 'orig') !== ORIG.on) return; }
   if (SEL.mode === 'sing' && $('recOn').checked && SEL.focus !== 'text' && !fromLoop) {
     $('loop').checked = false;
     try { await recStart(); } catch (e) { showRecMsg('Das Mikrofon konnte nicht gestartet werden. Bitte den Zugriff erlauben (Safari: „aA“ → Website-Einstellungen → Mikrofon). Es geht jetzt ohne Aufnahme weiter.'); }
