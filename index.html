@@ -194,7 +194,7 @@
     <div id="drop">
       <div class="row" style="justify-content:flex-end;gap:8px">
         <span id="upStatus" class="hint" style="margin-right:auto"></span>
-        <label class="smallbtn" id="upBtn" title="Noten als PDF (aus Sibelius, Finale, MuseScore …) oder MusicXML hinzufügen">➕ Stück hochladen<input type="file" id="file" accept=".pdf,.xml,.musicxml,.mxl" hidden></label>
+        <label class="smallbtn" id="upBtn" title="Noten als PDF (aus Sibelius, Finale, MuseScore …) oder MusicXML hinzufügen – oder eine Aufnahme (MP3) zum Anhören im Musiktrainer">➕ Stück hochladen<input type="file" id="file" accept=".pdf,.xml,.musicxml,.mxl,.mp3,.m4a,.aac,.wav,audio/*" hidden></label>
         <button class="smallbtn" id="upHelpBtn" type="button" aria-expanded="false" title="Hilfe zum Hochladen">?</button>
       </div>
       <p class="hint" id="upHint" hidden>Digital erzeugte PDFs (Sibelius, Finale, MuseScore …) werden direkt gelesen.</p>
@@ -513,7 +513,7 @@ async function initAssets() {
     try { lead = window.IS_LEAD || localStorage.getItem('chorleitung') === '1'; } catch { lead = !!window.IS_LEAD; }
     if (!lead) { $('drop').hidden = true; return; }  // singers only see the library
     if (ENC) {
-      $('upHint').innerHTML = `<b>So kommt ein neues Stück dazu:</b><br>1. Mit „➕ Stück hochladen“ die Noten-PDF auswählen – sie wird hier auf dem Gerät mit dem Chor-Passwort verschlüsselt und als „….enc“ gespeichert.<br>2. <a class="btnlink" href="${esc(window.UPLOAD_URL)}" target="_blank" rel="noopener">📤 Datei auf GitHub hochladen</a> – die .enc-Datei in das Feld ziehen und „Commit changes“ tippen.<br>Nach etwa 20–30 Minuten ist das Stück eingesungen (Seite neu laden). Die PDF selbst ist dort für niemanden lesbar.`;
+      $('upHint').innerHTML = `<b>So kommt ein neues Stück dazu:</b><br>1. Mit „➕ Stück hochladen“ die Noten-PDF auswählen – sie wird hier auf dem Gerät mit dem Chor-Passwort verschlüsselt und als „….enc“ gespeichert.<br>2. <a class="btnlink" href="${esc(window.UPLOAD_URL)}" target="_blank" rel="noopener">📤 Datei auf GitHub hochladen</a> – die .enc-Datei in das Feld ziehen und „Commit changes“ tippen.<br>Nach etwa 20–30 Minuten ist das Stück eingesungen (Seite neu laden). Die PDF selbst ist dort für niemanden lesbar.<br><b>Aufnahme zum Anhören:</b> genauso eine MP3 auswählen, die genau wie das Lied heißt (z. B. „Paradise.mp3“). Sie erscheint dann im Musiktrainer unter „Unsere Lieder“ beim Lied als „Aufnahme anhören“.`;
       return;
     }
     $('upBtn').hidden = true; $('upHint').hidden = false;
