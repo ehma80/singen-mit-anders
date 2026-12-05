@@ -22,6 +22,8 @@ if PW and os.path.exists(libp + '.bin'):
 lib = json.load(open(libp)) if os.path.exists(libp) else []
 have = {x['id']: x for x in lib}
 wanted = {}
+AUDIO = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav'}
+aufn = {}  # Aufnahmen zum Anhören (noten/<Lied>.mp3.enc/.pkenc) → site/aufnahmen/<id>.bin, verschlüsselt wie alles andere
 extra_texts = []  # fertige Liedtexte für den Texttrainer (noten/*.liedtext.json.pkenc oder .enc)
 tmp = tempfile.mkdtemp()
 for f in sorted(os.listdir(noten)):
@@ -40,6 +42,15 @@ for f in sorted(os.listdir(noten)):
             extra_texts.append(tx.valid_extra(json.loads(raw.decode('utf-8')), 'text-' + tid)); print('Liedtext:', f)
         except Exception as e:
             print('FEHLER: Liedtext nicht lesbar', f, e)
+        continue
+    inner = fl[:-4] if fl.endswith('.enc') else fl[:-6] if fl.endswith('.pkenc') else fl
+    ext = os.path.splitext(inner)[1]
+    if ext in AUDIO:
+        if not PW:
+            print('Übersprungen (Aufnahmen nur mit CHOR_PASSWORT):', f); continue
+        base = os.path.splitext(f[:len(inner)])[0]
+        aid = re.sub(r'[^a-z0-9]+', '-', base.lower()).strip('-') or 'aufnahme'
+        aufn[aid] = (base, AUDIO[ext], src, fl)
         continue
     if fl.endswith('.enc'):
         if not PW:
@@ -127,6 +138,27 @@ else:
 # öffentliche Titelliste der Liedtexte (nur Titel, kein Text) für die Startseite des Musiktrainers
 json.dump([dict(id=t['id'], titel=t['titel']) for t in texts], open(os.path.join(site, 'texttitles.json'), 'w'), ensure_ascii=False)
 print('Liedtexte für den Texttrainer:', ', '.join(t['titel'] for t in texts) or '–')
+# Aufnahmen: nur neu verschlüsseln, wenn sich die Datei geändert hat
+ad = os.path.join(site, 'aufnahmen'); os.makedirs(ad, exist_ok=True)
+ajp = os.path.join(site, 'aufnahmen.json')
+alt = {x['id']: x for x in (json.load(open(ajp)) if os.path.exists(ajp) else [])}
+alist = []
+for aid, (base, typ, src, fl) in sorted(aufn.items()):
+    h = hashlib.sha1(open(src, 'rb').read()).hexdigest()[:12]
+    out = os.path.join(ad, aid + '.bin')
+    if not (alt.get(aid, {}).get('src') == h and os.path.exists(out)):
+        try:
+            raw = open(src, 'rb').read()
+            raw = cc.pk_decrypt(raw, priv) if fl.endswith('.pkenc') else cc.decrypt_with_password(raw, PW)
+            open(out, 'wb').write(cc.encrypt(raw, key, salt)); print('Aufnahme:', base)
+        except Exception as e:
+            print('FEHLER: Aufnahme nicht lesbar', base, e); continue
+    alist.append(dict(id=aid, titel=base.replace('_', ' '), type=typ, src=h))
+for f in os.listdir(ad):
+    if f[:-4] not in aufn:
+        os.unlink(os.path.join(ad, f)); print('Aufnahme entfernt:', f)
+# öffentliche Liste (nur Namen, keine Töne) – der Musiktrainer zeigt damit „Aufnahme anhören“
+json.dump(alist, open(ajp, 'w'), ensure_ascii=False)
 if PW:
     open(libp + '.bin', 'wb').write(cc.encrypt(open(libp, 'rb').read(), key, salt))
     os.unlink(libp)
