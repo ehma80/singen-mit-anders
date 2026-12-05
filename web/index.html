@@ -460,6 +460,129 @@ document.getElementById('ttOpen').onclick = async () => {
   try { if (siteKey) k = b64e(new Uint8Array(await crypto.subtle.exportKey('raw', siteKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch {}
   location.href = 'https://musik.grammarbox.de/' + (k ? '#chorkey=' + k : '');
 };
+// ---------- Lieder aus der Lehrerverwaltung des Musiktrainers (schul_lieder) mit Noten im App-Format als eigene Stücke ----------
+const normT = t => String(t || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+let schulData = null;
+async function schulGet() {
+  if (schulData) return schulData;
+  if (!siteKey) return null;
+  try { schulData = JSON.parse(new TextDecoder().decode(await mtFetch(SCHUL_URL))); } catch { schulData = null; }
+  return schulData;
+}
+// Melodie-Text wie im Musiktrainer: c'4 d'8 fis'2 r4 | 3/4 ~ (Haltebogen) t (Triole)
+function parseMel(src) {
+  const LET = 'cdefgah', STEP = [0, 2, 4, 5, 7, 9, 11], out = { beats: 4, notes: [] };
+  let dur = 1, bar = 0, beat = 0, tie = false, trip = false;
+  const explicit = /\|/.test(src), toks = src.replace(/\|/g, ' | ').replace(/~/g, ' ~ ').trim().split(/\s+/).filter(Boolean);
+  for (let i = 0; i < toks.length; i++) {
+    const tk = toks[i]; let mm;
+    if (tk === '|') { if (beat > 0.001) { bar++; beat = 0; } continue; }
+    if (tk === '~') { tie = true; continue; }
+    if ((mm = tk.match(/^(\d+)\/(\d+)$/))) { out.beats = +mm[1] * 4 / +mm[2]; out.ts = [+mm[1], +mm[2]]; continue; }
+    mm = tk.match(/^(r|[a-hA-H])(isis|eses|is|es|s)?([',]*)(1|2|4|8|16)?(\.)?(t)?$/);
+    if (!mm) return { error: tk };
+    if (mm[4]) { dur = 4 / +mm[4]; trip = false; } if (mm[5]) dur *= 1.5; if (mm[6]) { dur = dur * 2 / 3; trip = true; }
+    const d = dur;
+    if (!explicit) while (beat >= out.beats - 0.001) { bar++; beat -= out.beats; }
+    if (mm[1] === 'r') { out.notes.push({ rest: true, d, bar }); beat += d; tie = false; continue; }
+    const ch = mm[1], low = ch.toLowerCase(); let l, acc = 0;
+    if (low === 'b') { l = 6; acc = -1; } else { l = LET.indexOf(low); const a = mm[2] || ''; acc = a === 'isis' ? 2 : a === 'is' ? 1 : a === 'eses' ? -2 : (a === 'es' || a === 's') ? -1 : 0; }
+    let oct = ch === low ? 3 : 2; for (const c of mm[3]) oct += c === "'" ? 1 : -1;
+    const m = 12 * (oct + 1) + STEP[l] + acc;
+    let tied = false;
+    if (tie) { const last = out.notes[out.notes.length - 1]; tie = false; if (last && !last.rest && last.m === m) { if (last.bar === bar) { last.d += d; beat += d; continue; } tied = true; } }
+    out.notes.push({ l, acc, oct, m, d, bar, tied }); beat += d;
+  }
+  if (!out.notes.some(n => !n.rest)) return { error: 'leer' };
+  return out;
+}
+// Notenwerte in 1/12 Schlag (Sechzehntel = 3, Triolen-Achtel = 4)
+const XDUR = { 72: ['whole', 1], 48: ['whole'], 36: ['half', 1], 24: ['half'], 18: ['quarter', 1], 16: ['half', 0, 1], 12: ['quarter'], 9: ['eighth', 1], 8: ['quarter', 0, 1], 6: ['eighth'], 4: ['eighth', 0, 1], 3: ['16th'], 2: ['16th', 0, 1] };
+const XKEYS = Object.keys(XDUR).map(Number).sort((a, b) => b - a);
+function durPieces(q) { const out = []; while (q > 0) { const k = XKEYS.find(k => k <= q); if (!k) break; out.push(k); q -= k; } return out; }
+function schulScore(L) {
+  const mels = (L.melodien || []).map(m => ({ m, p: parseMel(String(m.s || '')) })).filter(x => !x.p.error);
+  if (!mels.length) return null;
+  const p0 = mels[0].p, beats = p0.beats, ts = p0.ts || [Math.round(beats), 4], bar12 = Math.round(beats * 12);
+  const parts = mels.map(({ m, p }, vi) => {
+    // Auftakt: ist der erste Takt kürzer, rückt er an das Taktende
+    const len0 = p.notes.filter(n => n.bar === 0).reduce((s, n) => s + n.d, 0);
+    const pick = p.notes.some(n => n.bar > 0) && len0 < beats - 0.01 ? Math.round((beats - len0) * 12) : 0;
+    let curBar = -1, pos = 0, prevEnd = 0; const ev = [];
+    p.notes.forEach(n => {
+      if (n.bar !== curBar) { curBar = n.bar; pos = n.bar * bar12 + (n.bar === 0 ? pick : 0); }
+      const t = Math.max(pos, prevEnd), d = Math.max(1, Math.round(n.d * 12));
+      if (!n.rest) ev.push({ t, d, n });
+      pos = t + d; prevEnd = pos;
+    });
+    return { m, ev, end: prevEnd };
+  });
+  const measures = Math.max(1, Math.ceil(Math.max(...parts.map(x => x.end)) / bar12));
+  const voices = [], xmlParts = [];
+  parts.forEach(({ m, ev }, vi) => {
+    const mids = ev.map(e => e.n.m), avg = mids.reduce((a, b) => a + b, 0) / Math.max(1, mids.length);
+    const name = String(m.stimme || '').trim() || (parts.length > 1 ? 'Stimme ' + (vi + 1) : 'Melodie');
+    const lname = name.toLowerCase();
+    const type = /sopran|alt|mezzo/.test(lname) ? 'female' : /tenor|bass|bari/.test(lname) ? 'male' : avg >= 57 ? 'female' : 'male';
+    // Noten an Taktgrenzen und in darstellbare Werte zerlegen (jedes Stück = eine gezeichnete Note)
+    const pcs = [];
+    ev.forEach(e => {
+      let t = e.t, rest = e.d, first = true;
+      while (rest > 0) {
+        const room = (Math.floor(t / bar12) + 1) * bar12 - t, seg = Math.min(rest, room);
+        durPieces(seg).forEach(q => { pcs.push({ t, d: q, n: e.n, first }); first = false; t += q; });
+        rest -= seg;
+      }
+    });
+    pcs.forEach((x, i) => { const nx = pcs[i + 1]; x.tieOut = !!nx && nx.t === x.t + x.d && (nx.n === x.n || (nx.first && nx.n.tied && nx.n.m === x.n.m)); });
+    pcs.forEach((x, i) => { x.tieIn = i > 0 && pcs[i - 1].tieOut; });
+    voices.push({ name, type, notes: pcs.map(x => ({ t: x.t / 12, d: x.d / 12, midi: x.n.m, tie: x.tieOut || undefined })) });
+    const STEPS = 'CDEFGAB'; // c d e f g a h -> C D E F G A B
+    const restXml = q => durPieces(q).map(k => { const [ty, dot, tri] = XDUR[k]; return `<note><rest/><duration>${k}</duration><voice>1</voice><type>${ty}</type>${dot ? '<dot/>' : ''}${tri ? '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>' : ''}</note>`; }).join('');
+    let x = `<part id="P${vi + 1}">`;
+    for (let mi = 0; mi < measures; mi++) {
+      x += `<measure number="${mi + 1}">`;
+      if (mi === 0) x += `<attributes><divisions>12</divisions><key><fifths>${Number.isInteger(m.k) ? m.k : (Number.isInteger(mels[0].m.k) ? mels[0].m.k : 0)}</fifths></key><time><beats>${ts[0]}</beats><beat-type>${ts[1]}</beat-type></time><clef>${avg >= 57 ? '<sign>G</sign><line>2</line>' : '<sign>F</sign><line>4</line>'}</clef></attributes>`;
+      let cur = mi * bar12, tup = 0; const inBar = pcs.filter(p => p.t >= mi * bar12 && p.t < (mi + 1) * bar12);
+      if (!inBar.length) x += `<note><rest measure="yes"/><duration>${bar12}</duration><voice>1</voice></note>`;
+      inBar.forEach(p => {
+        if (p.t > cur) x += restXml(p.t - cur);
+        const [ty, dot, tri] = XDUR[p.d] || ['quarter'], n = p.n;
+        let tupX = ''; // Triolen-Klammer: beginnt bei der ersten Triolen-Note, endet, wenn eine Gruppe voll ist
+        if (tri) { if (!tup) tupX = '<tuplet type="start" bracket="yes"/>'; tup += p.d; if (tup % 12 === 0 || (p.d === 2 && tup % 6 === 0)) { tupX += '<tuplet type="stop"/>'; tup = 0; } } else tup = 0;
+        x += `<note><pitch><step>${STEPS[n.l]}</step>${n.acc ? `<alter>${n.acc}</alter>` : ''}<octave>${n.oct}</octave></pitch><duration>${p.d}</duration>`
+          + (p.tieIn ? '<tie type="stop"/>' : '') + (p.tieOut ? '<tie type="start"/>' : '')
+          + `<voice>1</voice><type>${ty}</type>${dot ? '<dot/>' : ''}${tri ? '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>' : ''}`
+          + ((p.tieIn || p.tieOut || tupX) ? `<notations>${p.tieIn ? '<tied type="stop"/>' : ''}${p.tieOut ? '<tied type="start"/>' : ''}${tupX}</notations>` : '') + '</note>';
+        cur = p.t + p.d;
+      });
+      if (inBar.length && cur < (mi + 1) * bar12) x += restXml((mi + 1) * bar12 - cur);
+      x += '</measure>';
+    }
+    xmlParts.push(x + '</part>');
+  });
+  const xe = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><score-partwise version="3.1"><work><work-title>${xe(L.titel || '')}</work-title></work><part-list>`
+    + voices.map((v, i) => `<score-part id="P${i + 1}"><part-name>${xe(v.name)}</part-name></score-part>`).join('') + '</part-list>' + xmlParts.join('') + '</score-partwise>';
+  const k0 = Number.isInteger(mels[0].m.k) ? mels[0].m.k : 0;
+  return { score: { id: 'schul_' + L.id, title: String(L.titel || 'Lied'), tempo: 90, beats, measures, swing: false, key: k0, voices, schul: true }, xml };
+}
+// Lehrerverwaltungs-Lieder mit Noten, die es auf der Chor-Seite noch nicht gibt (Titel ohne Groß/Klein verglichen)
+async function addSchulSongs() {
+  const d = await schulGet(); if (!d || !Array.isArray(d.lieder)) return false;
+  const have = new Set(library.filter(x => !x.schul).map(x => normT(x.title)));
+  let added = false;
+  d.lieder.forEach(L => {
+    if (!L || !L.id || !Array.isArray(L.melodien) || !L.melodien.length || have.has(normT(L.titel))) return;
+    const id = 'schul_' + L.id; if (library.some(x => x.id === id)) return;
+    let r = null; try { r = schulScore(L); } catch (e) { console.warn('schul', e); }
+    if (!r) return;
+    library.push({ id, title: r.score.title, voices: r.score.voices.map(v => v.name), measures: r.score.measures, schul: r });
+    added = true;
+  });
+  if (added) renderLibrary();
+  return added;
+}
 // ---------- library ----------
 let library = [], curSongId = null;
 async function init() {
@@ -469,6 +592,7 @@ async function init() {
   if (ENC) await unlock();
   await loadLibrary();
   const want = LIBMODE ? location.hash.slice(1).replace('chorleitung', '') : new URLSearchParams(location.search).get('id');
+  if (LIBMODE && siteKey) { const ps = addSchulSongs().catch(() => false); if (String(want || '').startsWith('schul_') || !library.length) await ps; }
   const pick = library.find(x => x.id === want) || library[0];
   if (pick) await openSong(pick.id);
   goStep(pick && pick.id === want ? 2 : 1);
@@ -491,10 +615,14 @@ async function openSong(id) {
   curSongId = id; renderLibrary();
   if (LIBMODE) {
     location.hash = id;
-    const base = 'songs/' + id + '/';
-    const sj = await (await cfetch(base + 'song.json')).json();
-    STATIC = { score: sj.score, tempos: sj.tempos, styles: true, xml: base + 'score.xml',
-      audio: (vi, pct, st) => `${base}audio_${st}_${pct}_${vi}.mp3`, hum: (vt, m) => `${base}hum_${vt}_${m}.mp3` };
+    const base = 'songs/' + id + '/', ent = library.find(x => x.id === id);
+    if (ent && ent.schul) { // Lied aus der Lehrerverwaltung: Noten aus der App-Melodie, Klavier spielt im Browser
+      STATIC = { score: ent.schul.score, tempos: [50, 60, 70, 80, 90, 100, 110, 120], styles: false, xmlText: ent.schul.xml, schul: true };
+    } else {
+      const sj = await (await cfetch(base + 'song.json')).json();
+      STATIC = { score: sj.score, tempos: sj.tempos, styles: true, xml: base + 'score.xml',
+        audio: (vi, pct, st) => `${base}audio_${st}_${pct}_${vi}.mp3`, hum: (vt, m) => `${base}hum_${vt}_${m}.mp3` };
+    }
     const keep = +$('tempo').value || 100;
     $('tempo').innerHTML = STATIC.tempos.map(p => `<option value="${p}">${p} %</option>`).join('');
     curTempoPct = STATIC.tempos.includes(keep) ? keep : (STATIC.tempos.includes(100) ? 100 : STATIC.tempos[STATIC.tempos.length - 1]);
@@ -577,7 +705,10 @@ async function setupScore() {
   $('title').textContent = score.title;
   $('subtitle').textContent = score.voices.map(v => v.name).join(' · ') + ' · ' + score.measures + ' Takte · Tempo ' + score.tempo;
   $('swing').checked = !!score.swing;
-  $('note').textContent = 'Die Stimmen singen KI-Sprachstimmen, die auf die Noten gesetzt werden: Töne und Rhythmus stimmen genau, der Klang ist nicht ganz wie ein echter Chor.';
+  const schul = !!(STATIC && STATIC.schul);
+  $('note').textContent = schul ? 'Diese Noten kommen aus der Lehrerverwaltung des Musiktrainers. Das Klavier spielt die Stimmen.'
+    : 'Die Stimmen singen KI-Sprachstimmen, die auf die Noten gesetzt werden: Töne und Rhythmus stimmen genau, der Klang ist nicht ganz wie ein echter Chor.';
+  $('sound3').querySelector('[data-snd="sing"]').hidden = schul; if (schul) SEL.snd = 'piano';
   $('player').hidden = false;
   $('pos').max = score.measures + 0.99;
   $('loopB').value = Math.min(4, score.measures); $('loopA').max = $('loopB').max = score.measures;
@@ -604,7 +735,7 @@ function buildVoiceRows() {
         <button class="toggle" id="solo${i}" aria-pressed="false" title="Diese Stimme lauter, alle anderen halb so laut.">🔊 Solo</button>
         <button class="toggle" id="off${i}" aria-pressed="false" title="Diese Stimme ausschalten">🔇 Stumm</button>
         <span class="vadv">
-          <select id="mode${i}" aria-label="Wiedergabe ${esc(v.name)}"><option value="piano" selected>Klavier</option><option value="sing">gesungen</option><option value="both">gesungen + Klavier</option></select>
+          <select id="mode${i}" aria-label="Wiedergabe ${esc(v.name)}"><option value="piano" selected>Klavier</option><option value="sing"${STATIC && STATIC.schul ? ' disabled' : ''}>gesungen</option><option value="both"${STATIC && STATIC.schul ? ' disabled' : ''}>gesungen + Klavier</option></select>
           <input type="range" class="vol" id="vol${i}" min="0" max="1.5" step="0.05" value="1" aria-label="Lautstärke ${esc(v.name)}">
         </span>
       </div>`;
@@ -644,6 +775,11 @@ async function loadAudio() {
   const wasPlaying = playing, posBeats = posToBeats(curPosSec());
   stop();
   status('Lade Stimmen …'); $('play').disabled = $('cuePlay').disabled = true;
+  if (STATIC && STATIC.schul) { // keine gesungenen Stimmen: stille Spur gibt die Zeit vor, das Klavier spielt dazu
+    const sr = 8000, len = Math.ceil((b2s(score.measures * BPM()) + 2) * sr), silent = ctx.createBuffer(1, len, sr);
+    buffers = score.voices.map(() => silent); status('');
+    $('play').disabled = $('cuePlay').disabled = false; startPosSec = b2s(posBeats); if (wasPlaying) play(false); return;
+  }
   try {
     buffers = await Promise.all(score.voices.map(async (v, i) => {
       const r = await cfetch(audioUrl(i)); if (!r.ok) throw new Error(v.name + ' (HTTP ' + r.status + ')');
@@ -779,9 +915,10 @@ async function mtFetch(url) { // Antwort von sync.php: JSON mit paket.enc (oder 
 async function schulList() {
   if (!siteKey) return [];
   try {
-    const j = JSON.parse(new TextDecoder().decode(await mtFetch(SCHUL_URL)));
-    return (j.lieder || []).map(l => l && l.audio).filter(a => a && a.id && a.lied && Array.isArray(a.takte) && a.takte.length > 1)
-      .map(a => ({ id: a.id, lied: a.lied, takte: a.takte, type: a.typ || a.type || 'audio/mpeg', schul: true }));
+    const j = await schulGet(); if (!j) return [];
+    // auch Aufnahmen ohne Taktzeiten: die gleicht die Seite dann selbst ab (Zuordnung über Lied-id oder gleichen Titel)
+    return (j.lieder || []).filter(l => l && l.audio && l.audio.id).map(l => ({ id: l.audio.id, lied: l.audio.lied || '', liedId: l.id, titel: l.titel || '',
+      takte: Array.isArray(l.audio.takte) && l.audio.takte.length > 1 ? l.audio.takte : null, type: l.audio.typ || l.audio.type || 'audio/mpeg', schul: true }));
   } catch { return []; }
 }
 async function origList() {
@@ -790,14 +927,18 @@ async function origList() {
   try { const r = await fetch('aufnahmen.json', { cache: 'no-cache' }); a = r.ok ? await r.json() : []; } catch {}
   if (!Array.isArray(a)) a = [];
   const s = await schulList(); // Aufnahmen der Chor-Seite haben Vorrang
-  ORIG.list = a.concat(s.filter(x => !a.some(y => y.lied === x.lied && Array.isArray(y.takte))));
+  ORIG.list = a.concat(s);
   return ORIG.list;
 }
 async function origSetup() {
   ORIG.on = false; ORIG.entry = null; if (ORIG.el) ORIG.el.pause();
   if (ORIG.url) { URL.revokeObjectURL(ORIG.url); ORIG.url = ''; }
   const L = LIBMODE ? await origList() : [];
-  ORIG.entry = (Array.isArray(L) ? L : []).find(x => x && x.lied === curSongId && Array.isArray(x.takte) && x.takte.length > 1) || null;
+  const nt = normT;
+  const list = Array.isArray(L) ? L : [];
+  ORIG.entry = list.find(x => x && !x.schul && x.lied === curSongId && Array.isArray(x.takte) && x.takte.length > 1) // Aufnahme der Chor-Seite hat Vorrang
+    || list.find(x => x && x.schul && (x.lied === curSongId || 'schul_' + x.liedId === curSongId || (score && nt(x.titel) && nt(x.titel) === nt(score.title)))) || null;
+  if (ORIG.entry && !ORIG.entry.takte) try { const c = JSON.parse(localStorage.getItem('origTakte_' + ORIG.entry.id) || 'null'); if (c && c.lied === curSongId && Array.isArray(c.takte)) ORIG.entry.takte = c.takte; } catch {}
   $('fOrig').hidden = $('origBtn').hidden = $('modeOrig').hidden = !ORIG.entry;
   if (!ORIG.entry && SEL.mode === 'orig') SEL.mode = 'listen';
   origUi(); try { if (score && !$('step3').hidden) renderStep3(); } catch {}
@@ -826,6 +967,16 @@ async function origToggle() {
       if (ORIG.entry.schul) data = await mtFetch(SCHUL_URL + '&audio=' + encodeURIComponent(ORIG.entry.id));
       else { const r = await cfetch('aufnahmen/' + ORIG.entry.id); if (!r.ok) throw new Error(); data = await r.arrayBuffer(); }
       ORIG.url = URL.createObjectURL(new Blob([data], { type: ORIG.entry.type || 'audio/mpeg' })); status('');
+      if (!ORIG.entry.takte) { // noch nicht abgeglichen (z. B. vor dem Abgleich hochgeladen): jetzt hier im Browser
+        status('Die Aufnahme wird mit den Noten abgeglichen … das dauert einige Sekunden.');
+        await new Promise(r => setTimeout(r, 30));
+        if (!window.AUFSYNC) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'aufsync.js'; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); });
+        const r = window.AUFSYNC.sync(await window.AUFSYNC.decode(data instanceof ArrayBuffer ? data : data.buffer || data), Object.assign({}, score, { swing: !!score.swing, frei: !!(STATIC && STATIC.schul) }));
+        if (!r || !Array.isArray(r.takte) || r.takte.length < 2) throw new Error('sync');
+        ORIG.entry.takte = r.takte;
+        try { localStorage.setItem('origTakte_' + ORIG.entry.id, JSON.stringify({ lied: curSongId, takte: r.takte })); } catch {}
+        status('');
+      }
     } catch { status('Die Original-Aufnahme ließ sich nicht laden. Bitte Internet prüfen.', true); return; }
   }
   ORIG.on = !ORIG.on; origUi();
@@ -885,7 +1036,7 @@ async function giveNotes(t0) { // returns its duration in seconds
   const order = mids.map((m, i) => [m, i]).filter(x => x[0] != null);
   for (const [m] of order) { pianoNote(t, 0.85, m, 1); t += 1.0; }
   order.forEach(([m]) => pianoNote(t, 1.5, m, 0.8)); t += 1.9;
-  if ($('hum').checked) {
+  if ($('hum').checked && !(STATIC && STATIC.schul)) {
     try {
       const bufs = await Promise.all(order.map(([m, i]) => humBuffer(score.voices[i].type || 'female', m)));
       const tStart = Math.max(t, ctx.currentTime + 0.05);
@@ -1041,6 +1192,7 @@ function pianoNote(t, dur, midi, vol) {
 
 // ---------- notation (Verovio) ----------
 async function getXml() {
+  if (STATIC && STATIC.xmlText) return STATIC.xmlText;
   if (STATIC) return (await cfetch(STATIC.xml)).text();
   return (await fetch('api/musicxml/' + score.id)).text();
 }
