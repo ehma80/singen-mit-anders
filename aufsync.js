@@ -121,8 +121,8 @@ function sync(audio, score) {
   // 1. Grobsuche: Aufnahmeframe = versatz + Notenframe / faktor (Kreuzkorrelation per FFT, je Halbton)
   let best = [-1, 1, 0];
   const Rt = Array.from({ length: NB }, (_, k) => R.map(r => r[k]));
-  // frei: Tempo der Noten unbekannt (z. B. Melodien aus dem Musiktrainer) -> Faktor 0,5–2 und Versatz über die ganze Aufnahme
-  const facs = []; if (score.frei) for (let f = 0.5; f <= 2.0001; f *= 1.02) facs.push(f); else for (let f = 0.80; f <= 1.2501; f += 0.01) facs.push(f);
+  // Tempo-Faktor 0,5–2 (Chöre singen oft deutlich langsamer oder schneller als notiert); frei: Versatz über die ganze Aufnahme
+  const facs = []; if (score._fix) for (let f = 0.92; f <= 1.0801; f += 0.01) facs.push(f); else for (let f = 0.5; f <= 2.0001; f *= 1.015) facs.push(f); // Aufnahme halb so schnell bis doppelt so schnell wie die Noten
   for (const fac of facs) {
     const L = Math.floor((ns - 1) / fac) + 1, n = 1 << Math.ceil(Math.log2(T + L));
     const acc = new Float64Array(n);
@@ -144,6 +144,11 @@ function sync(audio, score) {
     }
   }
   const [guete, fac, off] = best;
+  // weicht das Tempo deutlich ab: Noten auf das Aufnahmetempo umrechnen und fein abgleichen (die Fenster sind in Sekunden gedacht)
+  if (!score._fix && Math.abs(fac - 1) > 0.05) {
+    const r = sync(audio, Object.assign({}, score, { tempo: tempo * fac, _fix: true }));
+    r.info.faktor = Math.round(fac * r.info.faktor * 1000) / 1000; return r;
+  }
   const lin = Float64Array.from({ length: ns }, (_, i) => off * FPS + i / fac);
   // 2. grober DTW im Band ±15 s
   const G = 5, Rc = pool(R, G), Sc = pool(S, G);
