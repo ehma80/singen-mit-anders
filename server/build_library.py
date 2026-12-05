@@ -46,6 +46,7 @@ def write_page(site, upload_url='', encrypted=False):
     html = html.replace('<script src="verovio-toolkit-wasm.js">', '<script>window.LIBRARY_MODE=true;window.UPLOAD_URL=' + json.dumps(upload_url) + ';window.ENCRYPTED=' + json.dumps(encrypted) + ';</script>\n<script src="verovio-toolkit-wasm.js">')
     open(os.path.join(site, 'index.html'), 'w').write(html)
     shutil.copy(os.path.join(app.WEB, 'verovio-toolkit-wasm.js'), site)
+    shutil.copy(os.path.join(app.WEB, 'aufsync.js'), site)  # Abgleich Aufnahme ↔ Noten im Browser (Aufnahmen aus der Lehrerverwaltung ohne Taktzeiten)
 
 
 if __name__ == '__main__':
