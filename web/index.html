@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Singen mit anders</title>
 <style>
   :root { --bg:#f7f5f0; --card:#fff; --ink:#1d1d1f; --mute:#6b6b70; --line:#e4e1da; --acc:#2f5d8a; --warn:#b4532a; --ok:#2f7d4f;
@@ -12,7 +12,7 @@
   * { box-sizing:border-box; min-width:0; }
   [hidden] { display:none !important; }
   body { margin:0; font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
-  main { max-width:980px; margin:0 auto; padding:16px; }
+  main { max-width:980px; margin:0 auto; padding:16px 16px calc(110px + env(safe-area-inset-bottom)); } /* iPhone: Safari-Leiste unten verdeckt sonst den letzten Knopf */
   h1 { font-size:1.4rem; margin:4px 0 2px; } .sub { color:var(--mute); font-size:.9rem; margin-bottom:12px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
   button, select, input[type=number] { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:7px 12px; }
@@ -526,6 +526,12 @@ function schulScore(L) {
   // Leere Anfangstakte lässt der Musiktrainer weg: Stimmen so verschieben, dass alle zusammen enden
   const bars = parts.map(x => Math.ceil(x.end / bar12 - 1e-9)), maxBars = Math.max(...bars);
   parts.forEach((x, i) => { const sh = (maxBars - bars[i]) * bar12; if (sh) { x.ev.forEach(e => e.t += sh); x.end += sh; } });
+  // Der Foto-Scan liefert dieselbe Stimme oft mehrfach (je Notensystem eine „Voice 1“): ohne Überlappung zu einer Stimme zusammenlegen
+  for (let i = parts.length - 1; i > 0; i--) {
+    const nm = String(parts[i].m.stimme || '').trim(); if (!nm) continue;
+    const j = parts.findIndex((y, k) => k < i && String(y.m.stimme || '').trim() === nm && !y.ev.some(a => parts[i].ev.some(e => e.t < a.t + a.d && a.t < e.t + e.d)));
+    if (j >= 0) { const y = parts[j]; y.ev = y.ev.concat(parts[i].ev).sort((a, b) => a.t - b.t); y.end = Math.max(y.end, parts[i].end); parts.splice(i, 1); }
+  }
   const seen = {}; parts.forEach(x => { const nm = String(x.m.stimme || '').trim(); if (nm) { seen[nm] = (seen[nm] || 0) + 1; if (seen[nm] > 1) x.m = Object.assign({}, x.m, { stimme: nm + ' (' + seen[nm] + ')' }); } });
   const measures = Math.max(1, Math.ceil(Math.max(...parts.map(x => x.end)) / bar12));
   const voices = [], xmlParts = [];
