@@ -183,7 +183,7 @@
 <input id="gatePw" type="password" autocomplete="current-password" placeholder="Passwort"><button type="submit">Öffnen</button>
 <p id="gateMsg" class="hint"></p><p class="hint">Das Passwort wird auf diesem Gerät gemerkt.</p></form></div>
 <main>
-  <div class="toprow"><div class="brand">🎵 Singen mit anders</div><a class="homebtn" href="https://singtrainer.grammarbox.de/">← Zum Singtrainer</a></div>
+  <div class="toprow"><div class="brand">🎵 Singen mit anders</div><a class="homebtn" id="homeBtn" href="https://musik.grammarbox.de/#ziel=lieder">← Unsere Lieder</a></div>
   <h1 id="title">Singen mit anders</h1>
   <div class="sub" id="subtitle">Noten hochladen, alle Stimmen anhören, eine Stimme ausschalten und selbst singen.</div>
 
@@ -203,7 +203,6 @@
       <div id="pending"></div>
     </div>
   </div>
-  <div class="card" id="ttCard"><div><b>📝 Texttrainer</b><div class="hint">Den Liedtext deiner Stimme auswendig lernen: Zeile für Zeile, Strophe für Strophe – im Musiktrainer, ohne nochmal das Passwort einzugeben.</div></div><button class="primary" id="ttOpen">Lernen ▶</button></div>
   <div class="card" id="ntCard" hidden><div><b>🎹 Noten-Trainer</b><div class="hint">Klaviertasten und Noten im Violinschlüssel benennen oder selbst einzeichnen (g bis e''', auch mit ♯ und ♭).</div></div><button class="primary" id="ntOpen">Üben ▶</button></div>
   </section>
 
@@ -454,11 +453,11 @@ async function unlock() {
   });
 }
 
-// Texttrainer im Musiktrainer: Schlüssel im Fragment mitgeben, damit dort kein zweites Passwort nötig ist
-document.getElementById('ttOpen').onclick = async () => {
-  let k = '';
+// Zurück zu „Unsere Lieder“ im Musiktrainer: Schlüssel im Fragment mitgeben, damit dort kein zweites Passwort nötig ist
+document.getElementById('homeBtn').onclick = async ev => {
+  ev.preventDefault(); let k = '';
   try { if (siteKey) k = b64e(new Uint8Array(await crypto.subtle.exportKey('raw', siteKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch {}
-  location.href = 'https://musik.grammarbox.de/' + (k ? '#chorkey=' + k : '');
+  location.href = 'https://musik.grammarbox.de/' + (k ? '#chorkey=' + k + '&ziel=lieder' : '#ziel=lieder');
 };
 // ---------- Lieder aus der Lehrerverwaltung des Musiktrainers (schul_lieder) mit Noten im App-Format als eigene Stücke ----------
 const normT = t => String(t || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
@@ -501,7 +500,14 @@ const XDUR = { 72: ['whole', 1], 48: ['whole'], 36: ['half', 1], 24: ['half'], 1
 const XKEYS = Object.keys(XDUR).map(Number).sort((a, b) => b - a);
 function durPieces(q) { const out = []; while (q > 0) { const k = XKEYS.find(k => k <= q); if (!k) break; out.push(k); q -= k; } return out; }
 function schulScore(L) {
-  const mels = (L.melodien || []).map(m => ({ m, p: parseMel(String(m.s || '')) })).filter(x => !x.p.error);
+  // Lange Stimmen speichert der Musiktrainer in Teilen („… (Teil 2)“): wieder zu einer Stimme zusammensetzen
+  const joined = [];
+  (L.melodien || []).forEach(m => {
+    const t = String(m.t || ''), k = (t.match(/\(Teil (\d+)\)\s*$/) || [])[1], last = joined[joined.length - 1];
+    if (k && +k > 1 && last && last.stimme === (m.stimme || '')) last.s += ' | ' + String(m.s || '');
+    else joined.push(Object.assign({}, m, { s: String(m.s || ''), stimme: m.stimme || '' }));
+  });
+  const mels = joined.map(m => ({ m, p: parseMel(m.s) })).filter(x => !x.p.error);
   if (!mels.length) return null;
   const p0 = mels[0].p, beats = p0.beats, ts = p0.ts || [Math.round(beats), 4], bar12 = Math.round(beats * 12);
   const parts = mels.map(({ m, p }, vi) => {
@@ -517,6 +523,10 @@ function schulScore(L) {
     });
     return { m, ev, end: prevEnd };
   });
+  // Leere Anfangstakte lässt der Musiktrainer weg: Stimmen so verschieben, dass alle zusammen enden
+  const bars = parts.map(x => Math.ceil(x.end / bar12 - 1e-9)), maxBars = Math.max(...bars);
+  parts.forEach((x, i) => { const sh = (maxBars - bars[i]) * bar12; if (sh) { x.ev.forEach(e => e.t += sh); x.end += sh; } });
+  const seen = {}; parts.forEach(x => { const nm = String(x.m.stimme || '').trim(); if (nm) { seen[nm] = (seen[nm] || 0) + 1; if (seen[nm] > 1) x.m = Object.assign({}, x.m, { stimme: nm + ' (' + seen[nm] + ')' }); } });
   const measures = Math.max(1, Math.ceil(Math.max(...parts.map(x => x.end)) / bar12));
   const voices = [], xmlParts = [];
   parts.forEach(({ m, ev }, vi) => {
@@ -591,11 +601,13 @@ async function init() {
   window.IS_LEAD = location.hash === '#chorleitung';
   if (ENC) await unlock();
   await loadLibrary();
-  const want = LIBMODE ? location.hash.slice(1).replace('chorleitung', '') : new URLSearchParams(location.search).get('id');
+  const hs = location.hash.slice(1), origWant = /(^|&)modus=orig/.test(hs); // aus „Aufnahme anhören“ im Musiktrainer: gleich zuhören und mitlesen
+  const want = LIBMODE ? hs.replace(/&?modus=orig/, '').replace('chorleitung', '') : new URLSearchParams(location.search).get('id');
   if (LIBMODE && siteKey) { const ps = addSchulSongs().catch(() => false); if (String(want || '').startsWith('schul_') || !library.length) await ps; }
   const pick = library.find(x => x.id === want) || library[0];
   if (pick) await openSong(pick.id);
-  goStep(pick && pick.id === want ? 2 : 1);
+  if (pick && pick.id === want && origWant && ORIG.entry) { SEL.voice = -1; SEL.mode = 'orig'; goStep(3); }
+  else goStep(pick && pick.id === want ? 2 : 1);
   if (LIBMODE) initAssets();
 }
 async function loadLibrary() {
@@ -717,7 +729,7 @@ async function setupScore() {
   renderNotation();
   await loadAudio();
   draw(0);
-  origSetup();
+  await origSetup();
 }
 
 function buildVoiceRows() {
@@ -917,8 +929,9 @@ async function schulList() {
   try {
     const j = await schulGet(); if (!j) return [];
     // auch Aufnahmen ohne Taktzeiten: die gleicht die Seite dann selbst ab (Zuordnung über Lied-id oder gleichen Titel)
+    // Taktzeiten aus älteren Abgleichen (enger Tempobereich, ohne sv ≥ 2) rechnet die Seite selbst neu
     return (j.lieder || []).filter(l => l && l.audio && l.audio.id).map(l => ({ id: l.audio.id, lied: l.audio.lied || '', liedId: l.id, titel: l.titel || '',
-      takte: Array.isArray(l.audio.takte) && l.audio.takte.length > 1 ? l.audio.takte : null, type: l.audio.typ || l.audio.type || 'audio/mpeg', schul: true }));
+      takte: (l.audio.sv || 0) >= 2 && Array.isArray(l.audio.takte) && l.audio.takte.length > 1 ? l.audio.takte : null, type: l.audio.typ || l.audio.type || 'audio/mpeg', schul: true }));
   } catch { return []; }
 }
 async function origList() {
@@ -938,7 +951,7 @@ async function origSetup() {
   const list = Array.isArray(L) ? L : [];
   ORIG.entry = list.find(x => x && !x.schul && x.lied === curSongId && Array.isArray(x.takte) && x.takte.length > 1) // Aufnahme der Chor-Seite hat Vorrang
     || list.find(x => x && x.schul && (x.lied === curSongId || 'schul_' + x.liedId === curSongId || (score && nt(x.titel) && nt(x.titel) === nt(score.title)))) || null;
-  if (ORIG.entry && !ORIG.entry.takte) try { const c = JSON.parse(localStorage.getItem('origTakte2_' + ORIG.entry.id) || 'null'); if (c && c.lied === curSongId && Array.isArray(c.takte) && c.takte.length > 1 && (c.takte.length - 1) % score.measures === 0) ORIG.entry.takte = c.takte; } catch {}
+  if (ORIG.entry && !ORIG.entry.takte) try { const c = JSON.parse(localStorage.getItem('origTakte3_' + ORIG.entry.id) || 'null'); if (c && c.lied === curSongId && Array.isArray(c.takte) && c.takte.length > 1 && (c.takte.length - 1) % score.measures === 0) ORIG.entry.takte = c.takte; } catch {}
   $('fOrig').hidden = $('origBtn').hidden = $('modeOrig').hidden = !ORIG.entry;
   if (!ORIG.entry && SEL.mode === 'orig') SEL.mode = 'listen';
   origUi(); try { if (score && !$('step3').hidden) renderStep3(); } catch {}
@@ -997,7 +1010,7 @@ async function origToggle() {
         const r = STATIC && STATIC.schul ? { takte: origSyncSchul(audio) } : window.AUFSYNC.sync(audio, Object.assign({}, score, { swing: !!score.swing }));
         if (!r || !Array.isArray(r.takte) || r.takte.length < 2) throw new Error('sync');
         ORIG.entry.takte = r.takte;
-        try { localStorage.setItem('origTakte2_' + ORIG.entry.id, JSON.stringify({ lied: curSongId, takte: r.takte })); } catch {}
+        try { localStorage.setItem('origTakte3_' + ORIG.entry.id, JSON.stringify({ lied: curSongId, takte: r.takte })); } catch {}
         status('');
       }
     } catch { status('Die Original-Aufnahme ließ sich nicht laden. Bitte Internet prüfen.', true); return; }
