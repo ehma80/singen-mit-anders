@@ -82,7 +82,7 @@ def _pool(M, G):
     return _norm(M[:n * G].reshape(n, G, -1).mean(1))
 
 
-def sync(audio, score, tempo, swing, measures, beats_per_bar=4):
+def sync(audio, score, tempo, swing, measures, beats_per_bar=4, _fix=False):
     """audio: mono float32 bei 22050 Hz. Liefert (liste [[schlag, sekunde], ...], info)."""
     import synth
     tmap = synth.time_map(tempo, swing)
@@ -94,7 +94,9 @@ def sync(audio, score, tempo, swing, measures, beats_per_bar=4):
     T = len(R)
     # 1. Grobsuche: Aufnahmezeit = versatz + Notenzeit / faktor
     best = (-1, 1.0, 0.0)
-    for fac in np.arange(0.80, 1.251, 0.01):
+    # Tempo-Faktor 0,5–2 (Chöre singen oft deutlich langsamer/schneller als notiert), zweiter Durchgang fein um das gefundene Tempo
+    facs = np.arange(0.92, 1.0801, 0.01) if _fix else 0.5 * 1.015 ** np.arange(0, int(np.log(4) / np.log(1.015)) + 1)
+    for fac in facs:
         idx = np.arange(ns) / fac
         L = int(idx[-1]) + 1
         Sw = np.zeros((L, S.shape[1]), np.float32)
@@ -108,6 +110,10 @@ def sync(audio, score, tempo, swing, measures, beats_per_bar=4):
         if vals[i] / ns > best[0]:
             best = (vals[i] / ns, fac, lags[i] / fps)
     _, fac, off = best
+    if not _fix and abs(fac - 1) > 0.05:
+        res, info = sync(audio, score, tempo * fac, swing, measures, beats_per_bar, _fix=True)
+        info['faktor'] = round(float(fac) * info.get('faktor', 1), 3)
+        return res, info
     lin = off * fps + np.arange(ns) / fac
     # 2. grober DTW (~0,23-s-Raster) im Band ±15 s um die Gerade – fängt Temposchwankungen auf
     G = 5

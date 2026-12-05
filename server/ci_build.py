@@ -169,7 +169,7 @@ for aid, (base, typ, src, fl) in sorted(aufn.items()):
     # Gleiches Lied mit Noten? Dann automatisch Takt für Takt abgleichen (für mitlaufende Noten)
     song = next((x for x in lib if x['id'] == aid or normt(x['title']) == normt(base)), None)
     if song:
-        key_sync = h + ':' + str(song.get('source', ''))
+        key_sync = 'v2:' + h + ':' + str(song.get('source', ''))
         old = alt.get(aid, {})
         if old.get('sync_key') == key_sync and old.get('takte'):
             entry.update(lied=song['id'], takte=old['takte'], sync_key=key_sync)
