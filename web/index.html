@@ -761,9 +761,36 @@ $('fExit').onclick = () => { if (REC.active) { stop(); return; } stop(); setFocu
 $('fPlay').onclick = () => playing ? stop() : play(true);
 // ---------- Original-Aufnahme mit mitlaufenden Noten (die Automatik gleicht Aufnahme und Noten Takt für Takt ab) ----------
 const ORIG = { on: false, list: null, entry: null, el: null, url: '' };
+// Aufnahmen aus der Lehrerverwaltung des Musiktrainers (sync.php, Code „schul_lieder“, verschlüsselt mit dem Seiten-Schlüssel)
+const SCHUL_URL = 'https://grammarbox.de/musiktrainer/sync.php?code=schul_lieder';
+async function mtDecrypt(b64) { // 'MTENC1' + iv(12) + AES-GCM
+  const u = typeof b64 === 'string' ? b64d(b64.trim()) : new Uint8Array(b64);
+  if (new TextDecoder().decode(u.slice(0, 6)) !== 'MTENC1') throw new Error('Format');
+  return crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(6, 18) }, siteKey, u.slice(18));
+}
+async function mtFetch(url) { // Antwort von sync.php: JSON mit paket.enc (oder enc) bzw. Text/Binär im MTENC1-Format
+  const r = await fetch(url + '&t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
+  const buf = await r.arrayBuffer(), u = new Uint8Array(buf);
+  if (new TextDecoder().decode(u.slice(0, 6)) === 'MTENC1') return mtDecrypt(buf);
+  const txt = new TextDecoder().decode(u);
+  try { const j = JSON.parse(txt), e = (j.paket && (j.paket.enc || j.paket.audio)) || j.enc || j.audio; if (typeof e === 'string') return mtDecrypt(e); } catch {}
+  return mtDecrypt(txt);
+}
+async function schulList() {
+  if (!siteKey) return [];
+  try {
+    const j = JSON.parse(new TextDecoder().decode(await mtFetch(SCHUL_URL)));
+    return (j.lieder || []).map(l => l && l.audio).filter(a => a && a.id && a.lied && Array.isArray(a.takte) && a.takte.length > 1)
+      .map(a => ({ id: a.id, lied: a.lied, takte: a.takte, type: a.typ || a.type || 'audio/mpeg', schul: true }));
+  } catch { return []; }
+}
 async function origList() {
   if (ORIG.list) return ORIG.list;
-  try { const r = await fetch('aufnahmen.json', { cache: 'no-cache' }); ORIG.list = r.ok ? await r.json() : []; } catch { ORIG.list = []; }
+  let a = [];
+  try { const r = await fetch('aufnahmen.json', { cache: 'no-cache' }); a = r.ok ? await r.json() : []; } catch {}
+  if (!Array.isArray(a)) a = [];
+  const s = await schulList(); // Aufnahmen der Chor-Seite haben Vorrang
+  ORIG.list = a.concat(s.filter(x => !a.some(y => y.lied === x.lied && Array.isArray(y.takte))));
   return ORIG.list;
 }
 async function origSetup() {
@@ -795,8 +822,10 @@ async function origToggle() {
   if (!ORIG.on && !ORIG.url) {
     status('Lade die Original-Aufnahme …');
     try {
-      const r = await cfetch('aufnahmen/' + ORIG.entry.id); if (!r.ok) throw new Error();
-      ORIG.url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: ORIG.entry.type || 'audio/mpeg' })); status('');
+      let data;
+      if (ORIG.entry.schul) data = await mtFetch(SCHUL_URL + '&audio=' + encodeURIComponent(ORIG.entry.id));
+      else { const r = await cfetch('aufnahmen/' + ORIG.entry.id); if (!r.ok) throw new Error(); data = await r.arrayBuffer(); }
+      ORIG.url = URL.createObjectURL(new Blob([data], { type: ORIG.entry.type || 'audio/mpeg' })); status('');
     } catch { status('Die Original-Aufnahme ließ sich nicht laden. Bitte Internet prüfen.', true); return; }
   }
   ORIG.on = !ORIG.on; origUi();
