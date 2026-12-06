@@ -114,6 +114,7 @@
   .lyrres .miss { background:color-mix(in srgb, var(--warn) 25%, transparent); text-decoration:underline wavy var(--warn); }
   .seg { display:inline-flex; border:1px solid var(--line); border-radius:999px; overflow:hidden; }
   .seg button { border:0; border-radius:0; min-height:36px; } .seg button[aria-pressed=true] { background:var(--ink); color:var(--bg); }
+  #hl3 { flex-wrap:wrap; } #hl3 button { padding:4px 12px; font:inherit; } #hl3 .dot { display:inline-block; vertical-align:-1px; }
   .s3opts { margin-bottom:14px; }
   .bigbtn { width:100%; min-height:56px; font-size:1.15rem; border-radius:14px; margin-bottom:14px; }
   #more { margin-top:6px; } #more summary { cursor:pointer; font-weight:600; padding:10px 0; color:var(--acc); }
@@ -252,6 +253,7 @@
       <label class="small">Text <select id="lyrLevel"><option value="1">jedes 2. Wort ausblenden</option><option value="2">nur Anfangsbuchstaben</option><option value="3">ganz ausblenden</option></select></label>
       <label class="small" title="Ausgeblendete Wörter erscheinen, sobald sie dran sind – so merkst du gleich, ob du richtig lagst."><input type="checkbox" id="lyrReveal" checked> beim Singen aufdecken</label>
     </div>
+    <div class="lyropts" id="hlRow" hidden><span class="small"><b>🖍️ Soll eine Stimme in den Noten farbig mitlaufen?</b></span><span class="seg" id="hl3"></span></div>
     <div class="row s3opts">
       <span class="small">Klang</span><span class="seg" id="sound3"><button data-snd="piano">Klavier</button><button data-snd="sing">gesungen</button></span>
       <label class="small">Tempo <select id="tempo3"></select></label>
@@ -611,11 +613,16 @@ async function init() {
   if (ENC) await unlock();
   await loadLibrary();
   const hs = location.hash.slice(1), origWant = /(^|&)modus=orig/.test(hs); ORIG.deep = origWant; // aus „Aufnahme anhören“ im Musiktrainer: gleich zuhören und mitlesen
-  const want = LIBMODE ? hs.replace(/&?modus=orig/, '').replace('chorleitung', '') : new URLSearchParams(location.search).get('id');
+  const hlm = hs.match(/(^|&)stimme=([^&]*)/), hlWant = hlm ? decodeURIComponent(hlm[2]) : ''; // vorgewählte Stimme zum farbigen Mitlesen
+  const want = LIBMODE ? hs.replace(/&?modus=orig/, '').replace(/&?stimme=[^&]*/, '').replace('chorleitung', '') : new URLSearchParams(location.search).get('id');
   if (LIBMODE && siteKey) { const ps = addSchulSongs().catch(() => false); if (String(want || '').startsWith('schul_') || !library.length) await ps; }
   const pick = library.find(x => x.id === want) || library[0];
   if (pick) await openSong(pick.id);
-  if (pick && pick.id === want && origWant && ORIG.entry) { SEL.voice = -1; SEL.mode = 'orig'; goStep(3); }
+  if (pick && pick.id === want && origWant && ORIG.entry) {
+    SEL.voice = -1; SEL.mode = 'orig';
+    if (hlWant) { const nk = x => String(x).toLowerCase().replace(/[^a-zäöüß0-9]/g, ''), w = nk(hlWant), hv = hlVoices(); SEL.hl = hv.find(i => nk(score.voices[i].name) === w) ?? hv.find(i => nk(score.voices[i].name).startsWith(w) || w.startsWith(nk(score.voices[i].name))) ?? -1; }
+    goStep(3);
+  }
   else goStep(pick && pick.id === want ? 2 : 1);
   if (LIBMODE) initAssets();
 }
@@ -1297,13 +1304,23 @@ let renderedW = 0, renderPending = false;
 function maybeRerender() { if (!score || !tk) return; const w = $('notation').clientWidth; if (Math.abs(w - renderedW) < 40) return; if (playing) { renderPending = true; return; } renderNotation(); }
 window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(maybeRerender, 500); }); // iPhone toolbar changes only the height → no expensive re-render
 
-let hlKey = '';
+let hlKey = '', tintIdx = -1, tintEls = [];
+// Beim Mitlesen gewählte Stimme: alle ihre Noten in ihrer Farbe (zusätzlich zur Markierung des aktuellen Tons)
+function tintVoice() {
+  const v = tracks.findIndex(t => t.hl);
+  if (v === tintIdx && (v < 0 || (tintEls[0] && tintEls[0].isConnected))) return;
+  tintEls.forEach(el => { el.style.fill = el.style.stroke = el.style.color = ''; }); tintEls = []; tintIdx = v;
+  if (v < 0 || !noteEls[v]) return;
+  const c = COLORS()[v % 5];
+  noteEls[v].forEach(el => { if (!el) return; el.style.fill = el.style.stroke = el.style.color = c; tintEls.push(el); });
+}
 function highlight(beats) {
+  if (tk) tintVoice();
   if (!tk || Math.abs(beats - lastHlBeat) < 0.02) return;
   lastHlBeat = beats;
   const mark = $('markOn').checked, idx = [];
   for (let st = 0; st < score.voices.length; st++) {
-    if (!mark || !tracks[st] || !(tracks[st].sing || tracks[st].solo)) { idx.push(-1); continue; }
+    if (!tracks[st] || !((mark && (tracks[st].sing || tracks[st].solo)) || tracks[st].hl)) { idx.push(-1); continue; }
     const ns = score.voices[st].notes; let k = -1;
     for (let j = 0; j < ns.length; j++) { if (ns[j].t <= beats + 1e-6 && beats < ns[j].t + ns[j].d) { k = j; break; } if (ns[j].t > beats) break; }
     idx.push(k);
@@ -1407,7 +1424,8 @@ function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<'
 let curBeats = 0;
 
 // ---------- Schritte: Lied → Stimme → Übungsart → Vollbild ----------
-const SEL = { voice: null, mode: 'sing', snd: 'piano', focus: 'all' };
+const SEL = { voice: null, mode: 'sing', snd: 'piano', focus: 'all', hl: -1 }; // hl: beim Mitlesen farbig hervorgehobene Stimme (-1 = keine)
+const hlVoices = () => score ? score.voices.map((v, i) => i).filter(i => !/piano|klavier|pno\b|keyboard|begleitung|orgel|organ|gitarre|guitar/i.test(score.voices[i].name)) : [];
 function goStep(n) {
   stop();  // zurück zu den Schritten: Wiedergabe anhalten
   if (n >= 2 && !score) n = 1; if (n === 3 && SEL.voice == null) n = 2;
@@ -1436,6 +1454,13 @@ function renderStep3() {
   $('focusHint').textContent = { all: 'Melodie, Rhythmus' + (SR_API ? ' und Text' : '') + ' werden ausgewertet.', melody: 'Ich prüfe, ob du die Töne genau triffst.', rhythm: 'Ich prüfe, ob deine Töne pünktlich kommen.', text: 'Ich höre nur auf den Liedtext – sing deutlich. Tipp: „📝 Text auswendig lernen“ dazu einschalten.' }[SEL.focus] + (SR_API ? '' : ' (Textprüfung geht in diesem Browser nicht – Safari oder Chrome nehmen.)');
   maskKey = ''; tracks.forEach(t => t.lastK = null);
   document.querySelectorAll('#sound3 button').forEach(b => b.setAttribute('aria-pressed', b.dataset.snd === SEL.snd));
+  // Nur zuhören und mitlesen: wahlweise eine Stimme farbig mitlaufen lassen (Martin)
+  const hv = hlVoices(); $('hlRow').hidden = SEL.mode !== 'orig' || !hv.length;
+  if (!$('hlRow').hidden) {
+    if (SEL.hl >= 0 && !hv.includes(SEL.hl)) SEL.hl = -1;
+    $('hl3').innerHTML = `<button data-hl="-1" aria-pressed="${SEL.hl < 0}">keine</button>` + hv.map(i => `<button data-hl="${i}" aria-pressed="${SEL.hl === i}"><span class="dot" style="background:${COLORS()[i % 5]}"></span> ${esc(score.voices[i].name)}</button>`).join('');
+    $('hl3').querySelectorAll('button').forEach(b => b.onclick = () => { SEL.hl = +b.dataset.hl; renderStep3(); });
+  }
   $('goBtn').textContent = SEL.mode === 'sing' && $('recOn').checked ? '🎙 Los geht\'s – aufnehmen und singen!' : 'Los geht\'s – ' + (SEL.mode === 'listen' || SEL.mode === 'orig' ? 'anhören!' : 'singen!') + ' ▶';
 }
 document.querySelectorAll('#modes .mode').forEach(b => b.onclick = () => { SEL.mode = b.dataset.mode; renderStep3(); });
@@ -1445,7 +1470,7 @@ document.querySelectorAll('#focus3 button').forEach(b => b.onclick = () => { SEL
 ['lyrOn', 'lyrLevel', 'lyrReveal'].forEach(id => $(id).addEventListener('change', () => { renderStep3(); if (score) draw(curPosSec()); }));
 $('tempo3').onchange = e => { $('tempo').value = e.target.value; $('tempo').onchange({ target: $('tempo') }); };
 function applySelection() {
-  tracks.forEach((t, i) => { t.sing = false; t.solo = false; t.mode = SEL.snd; $('mode' + i).value = SEL.snd; });
+  tracks.forEach((t, i) => { t.sing = false; t.solo = false; t.hl = SEL.mode === 'orig' && i === SEL.hl; t.mode = SEL.snd; $('mode' + i).value = SEL.snd; });
   if (SEL.voice >= 0) { if (SEL.mode === 'sing') tracks[SEL.voice].sing = true; else if (SEL.mode === 'solo') tracks[SEL.voice].solo = true; $('cueVoice').value = SEL.voice; }
   refreshVoices();
 }
