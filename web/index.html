@@ -1305,7 +1305,7 @@ function maybeRerender() { if (!score || !tk) return; const w = $('notation').cl
 window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(maybeRerender, 500); }); // iPhone toolbar changes only the height → no expensive re-render
 
 let hlKey = '', tintIdx = -1, tintEls = [];
-// Beim Mitlesen gewählte Stimme: alle ihre Noten in ihrer Farbe (zusätzlich zur Markierung des aktuellen Tons)
+// Beim Mitlesen gewählte Stimme: alle ihre Noten in ihrer Farbe (ohne Ton-für-Ton-Markierung)
 function tintVoice() {
   const v = tracks.findIndex(t => t.hl);
   if (v === tintIdx && (v < 0 || (tintEls[0] && tintEls[0].isConnected))) return;
@@ -1320,7 +1320,7 @@ function highlight(beats) {
   lastHlBeat = beats;
   const mark = $('markOn').checked, idx = [];
   for (let st = 0; st < score.voices.length; st++) {
-    if (!tracks[st] || !((mark && (tracks[st].sing || tracks[st].solo)) || tracks[st].hl)) { idx.push(-1); continue; }
+    if (!mark || !tracks[st] || !(tracks[st].sing || tracks[st].solo)) { idx.push(-1); continue; } // beim Mitlesen nur die Stimme färben, keine springende Markierung (Martin)
     const ns = score.voices[st].notes; let k = -1;
     for (let j = 0; j < ns.length; j++) { if (ns[j].t <= beats + 1e-6 && beats < ns[j].t + ns[j].d) { k = j; break; } if (ns[j].t > beats) break; }
     idx.push(k);
