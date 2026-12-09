@@ -1,4 +1,4 @@
-"""Liedtexte für den Texttrainer des Musiktrainers (musik.grammarbox.de).
+"""Liedtexte für den Texttrainer des Musiktrainers (musik-trainer.de).
 Aus jedem eingesungenen Stück (song.json → score) wird pro Stimme der Text gebaut: Silben zu Wörtern, Zeilen nach
 Satzzeichen, Abschnitte an längeren Pausen. Abschnitte, die mehrfach vorkommen, heißen „Refrain“.
 Dazu kommen fertige Liedtexte aus noten/*.liedtext.json.pkenc (z. B. Stücke, die nicht eingesungen werden).

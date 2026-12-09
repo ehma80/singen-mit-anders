@@ -184,7 +184,7 @@
 <input id="gatePw" type="password" autocomplete="current-password" placeholder="Passwort"><button type="submit">Öffnen</button>
 <p id="gateMsg" class="hint"></p><p class="hint">Das Passwort wird auf diesem Gerät gemerkt.</p></form></div>
 <main>
-  <div class="toprow"><div class="brand">🎵 Singen mit anders</div><a class="homebtn" id="homeBtn" href="https://musik.grammarbox.de/#ziel=lieder">← Unsere Lieder</a></div>
+  <div class="toprow"><div class="brand">🎵 Singen mit anders</div><a class="homebtn" id="homeBtn" href="https://musik-trainer.de/#ziel=lieder">← Unsere Lieder</a></div>
   <h1 id="title">Singen mit anders</h1>
   <div class="sub" id="subtitle">Noten hochladen, alle Stimmen anhören, eine Stimme ausschalten und selbst singen.</div>
 
@@ -419,7 +419,7 @@ async function cfetch(url) {
   if (!r.ok) return r;
   return new Response(await decryptBlob(await r.arrayBuffer(), siteKey));
 }
-// Schlüssel aus dem Musiktrainer (musik.grammarbox.de → „Unsere Lieder“ → Üben mit Noten): #<lied>&k=<schlüssel>, nur im Fragment, geht an keinen Server
+// Schlüssel aus dem Musiktrainer (musik-trainer.de → „Unsere Lieder“ → Üben mit Noten): #<lied>&k=<schlüssel>, nur im Fragment, geht an keinen Server
 function takeHashKey() {
   const m = location.hash.match(/(^#|&)k=([A-Za-z0-9_-]+)/); if (!m) return null;
   const rest = location.hash.replace(/(^#|&)k=[A-Za-z0-9_-]+/, '$1').replace(/^#&/, '#').replace(/&$/, '');
@@ -459,7 +459,7 @@ async function unlock() {
 document.getElementById('homeBtn').onclick = async ev => {
   ev.preventDefault(); let k = '';
   try { if (siteKey) k = b64e(new Uint8Array(await crypto.subtle.exportKey('raw', siteKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch {}
-  location.href = 'https://musik.grammarbox.de/' + (k ? '#chorkey=' + k + '&ziel=lieder' : '#ziel=lieder');
+  location.href = 'https://musik-trainer.de/' + (k ? '#chorkey=' + k + '&ziel=lieder' : '#ziel=lieder');
 };
 // ---------- Lieder aus der Lehrerverwaltung des Musiktrainers (schul_lieder) mit Noten im App-Format als eigene Stücke ----------
 const normT = t => String(t || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
