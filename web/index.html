@@ -47,6 +47,7 @@
   .smallbtn:hover { border-color:var(--acc); }
   #upHint { margin:8px 0 0; text-align:right; }
   /* notation */
+  #extras { margin:4px 0 10px; } #extras > summary { cursor:pointer; font-weight:600; color:var(--accent, #2d5b8a); padding:6px 0; }
   #notation { max-height:62vh; overflow-y:auto; background:#fff; border-radius:8px; color:#000; position:relative; }
   #notation svg { display:block; width:100%; height:auto; }
   #notation g.note, #notation g.measure { cursor:pointer; }
@@ -244,7 +245,7 @@
   </section>
 
   <section id="step3" class="step" hidden>
-    <h2 class="stitle">Wie möchtest du üben?</h2>
+    <h2 class="stitle" id="s3title">Wie möchtest du üben?</h2>
     <p class="sub" id="s3sub"></p>
     <div class="modes" id="modes">
       <button class="mode" data-mode="sing"><b>🎤 Ich singe</b><span>Deine Stimme ist stumm – du singst sie selbst. Sie läuft als Markierung in den Noten mit.</span></button>
@@ -252,6 +253,7 @@
       <button class="mode" data-mode="listen"><b>🎧 Nur anhören</b><span>Alle Stimmen gleich laut, zum Kennenlernen des Stücks.</span></button>
       <button class="mode" data-mode="orig" id="modeOrig" hidden><b>📖 Nur zuhören und mitlesen</b><span>Die echte Aufnahme läuft, die Noten blättern automatisch mit.</span></button>
     </div>
+    <details id="extras"><summary>➕ Extras: mich aufnehmen · Text auswendig lernen</summary>
     <label class="recopt" id="recWrap"><input type="checkbox" id="recOn"><span><b>🎙 Mich aufnehmen und auswerten lassen</b><small>Die anderen Stimmen laufen leise im Hintergrund. Danach bekommst du Tipps, welche Stellen noch ungenau sind. Am besten mit Kopfhörern. Die Aufnahme bleibt auf deinem Gerät.</small></span></label>
     <div class="lyropts" id="focusRow" hidden><span class="small"><b>Worauf soll ich achten?</b></span><span class="seg" id="focus3"><button data-f="all">alles</button><button data-f="melody">Melodie</button><button data-f="rhythm">Rhythmus</button><button data-f="text">Text</button></span><span class="hint" id="focusHint"></span></div>
     <label class="recopt" id="lyrWrap"><input type="checkbox" id="lyrOn"><span><b>📝 Text auswendig lernen</b><small>Der Text deiner Stimme wird in den Noten und in der Mitlese-Zeile nach und nach ausgeblendet.</small></span></label>
@@ -259,9 +261,10 @@
       <label class="small">Text <select id="lyrLevel"><option value="1">jedes 2. Wort ausblenden</option><option value="2">nur Anfangsbuchstaben</option><option value="3">ganz ausblenden</option></select></label>
       <label class="small" title="Ausgeblendete Wörter erscheinen, sobald sie dran sind – so merkst du gleich, ob du richtig lagst."><input type="checkbox" id="lyrReveal" checked> beim Singen aufdecken</label>
     </div>
+    </details>
     <div class="lyropts" id="hlRow" hidden><span class="small"><b>🖍️ Soll eine Stimme in den Noten farbig mitlaufen?</b></span><span class="seg" id="hl3"></span></div>
     <div class="row s3opts">
-      <span class="small">Klang</span><span class="seg" id="sound3"><button data-snd="piano">Klavier</button><button data-snd="sing">gesungen</button></span>
+      <span class="small" id="sound3l">Klang</span><span class="seg" id="sound3"><button data-snd="piano">Klavier</button><button data-snd="sing">gesungen</button></span>
       <label class="small">Tempo <select id="tempo3"></select></label>
     </div>
     <button class="primary bigbtn" id="goBtn">Los geht's – singen! ▶</button>
@@ -1638,6 +1641,18 @@ function renderStep3() {
     $('hl3').innerHTML = `<button data-hl="-1" aria-pressed="${SEL.hl < 0}">keine</button>` + hv.map(i => `<button data-hl="${i}" aria-pressed="${SEL.hl === i}"><span class="dot" style="background:${COLORS()[i % 5]}"></span> ${esc(score.voices[i].name)}</button>`).join('');
     $('hl3').querySelectorAll('button').forEach(b => b.onclick = () => { SEL.hl = +b.dataset.hl; renderStep3(); });
   }
+  // Übersichtlich (Martin 15.12.): nur wählbare Übungsarten zeigen; aus dem Musiktrainer („Aufnahme anhören und mitlesen“) nur noch ein Knopf
+  const deep = ORIG.deep && SEL.mode === 'orig';
+  document.querySelectorAll('#modes .mode').forEach(b => { if (b.dataset.mode !== 'orig') b.hidden = b.disabled; });
+  $('modes').hidden = deep; $('more').hidden = deep;
+  $('extras').hidden = deep || ($('recWrap').hidden && $('lyrWrap').hidden); if ($('recOn').checked || $('lyrOn').checked) $('extras').open = true; $('sound3').hidden = $('sound3l').hidden = SEL.mode === 'orig';
+  if (deep) {
+    $('steps').hidden = true; $('hlRow').hidden = true;
+    $('s3title').textContent = '🎧 Anhören und mitlesen';
+    $('s3sub').textContent = 'Die echte Aufnahme läuft, die Noten blättern automatisch mit.' + (SEL.hl >= 0 && score.voices[SEL.hl] ? ' Deine Stimme „' + score.voices[SEL.hl].name + '“ ist farbig markiert.' : '');
+    $('goBtn').textContent = '▶ Anhören und mitlesen'; return;
+  }
+  $('s3title').textContent = 'Wie möchtest du üben?';
   $('goBtn').textContent = SEL.mode === 'sing' && $('recOn').checked ? '🎙 Los geht\'s – aufnehmen und singen!' : 'Los geht\'s – ' + (SEL.mode === 'listen' || SEL.mode === 'orig' ? 'anhören!' : 'singen!') + ' ▶';
 }
 document.querySelectorAll('#modes .mode').forEach(b => b.onclick = () => { SEL.mode = b.dataset.mode; renderStep3(); });
