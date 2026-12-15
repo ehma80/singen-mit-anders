@@ -612,9 +612,9 @@ async function init() {
   window.IS_LEAD = location.hash === '#chorleitung';
   if (ENC) await unlock();
   await loadLibrary();
-  const hs = location.hash.slice(1), origWant = /(^|&)modus=orig/.test(hs); ORIG.deep = origWant; // aus „Aufnahme anhören“ im Musiktrainer: gleich zuhören und mitlesen
+  const hs = location.hash.slice(1), origWant = /(^|&)modus=orig/.test(hs); ORIG.deep = origWant; const hoerWant = /(^|&)modus=hoeren/.test(hs); // aus dem Original-Notenblatt im Musiktrainer: gleich „Nur zuhören“ // aus „Aufnahme anhören“ im Musiktrainer: gleich zuhören und mitlesen
   const hlm = hs.match(/(^|&)stimme=([^&]*)/), hlWant = hlm ? decodeURIComponent(hlm[2]) : ''; // vorgewählte Stimme zum farbigen Mitlesen
-  const want = LIBMODE ? hs.replace(/&?modus=orig/, '').replace(/&?stimme=[^&]*/, '').replace('chorleitung', '') : new URLSearchParams(location.search).get('id');
+  const want = LIBMODE ? hs.replace(/&?modus=(orig|hoeren)/, '').replace(/&?stimme=[^&]*/, '').replace('chorleitung', '') : new URLSearchParams(location.search).get('id');
   if (LIBMODE && siteKey) { const ps = addSchulSongs().catch(() => false); if (String(want || '').startsWith('schul_') || !library.length) await ps; }
   const pick = library.find(x => x.id === want) || library[0];
   if (pick) await openSong(pick.id);
@@ -623,6 +623,7 @@ async function init() {
     if (hlWant) { const nk = x => String(x).toLowerCase().replace(/[^a-zäöüß0-9]/g, ''), w = nk(hlWant), hv = hlVoices(); SEL.hl = hv.find(i => nk(score.voices[i].name) === w) ?? hv.find(i => nk(score.voices[i].name).startsWith(w) || w.startsWith(nk(score.voices[i].name))) ?? -1; }
     goStep(3);
   }
+  else if (pick && pick.id === want && hoerWant) { SEL.voice = -1; SEL.mode = 'listen'; goStep(3); }
   else goStep(pick && pick.id === want ? 2 : 1);
   if (LIBMODE) initAssets();
 }
