@@ -629,6 +629,8 @@ async function init() {
   if (LIBMODE && siteKey) { const ps = addSchulSongs().catch(() => false); if (String(want || '').startsWith('schul_') || !library.length) await ps; }
   const pick = library.find(x => x.id === want) || library[0];
   if (pick) await openSong(pick.id);
+  // Aus „Unsere Lieder“ im Musiktrainer: das Lied ist dort schon gewählt → Schritt „Lied“ weglassen (Martin 15.12.)
+  if (LIBMODE && pick && pick.id === want) { FROM_MT = true; const sb = document.querySelectorAll('#steps button'); sb[0].hidden = true; sb[1].textContent = '1 · Stimme'; sb[2].textContent = '2 · Üben'; }
   if (pick && pick.id === want && origWant && ORIG.entry) {
     SEL.voice = -1; SEL.mode = 'orig';
     if (hlWant) { const nk = x => String(x).toLowerCase().replace(/[^a-zäöüß0-9]/g, ''), w = nk(hlWant), hv = hlVoices(); SEL.hl = hv.find(i => nk(score.voices[i].name) === w) ?? hv.find(i => nk(score.voices[i].name).startsWith(w) || w.startsWith(nk(score.voices[i].name))) ?? -1; }
@@ -1617,8 +1619,10 @@ let curBeats = 0;
 // ---------- Schritte: Lied → Stimme → Übungsart → Vollbild ----------
 const SEL = { voice: null, mode: 'sing', snd: 'piano', focus: 'all', hl: -1 }; // hl: beim Mitlesen farbig hervorgehobene Stimme (-1 = keine)
 const hlVoices = () => score ? score.voices.map((v, i) => i).filter(i => !/piano|klavier|pno\b|keyboard|begleitung|orgel|organ|gitarre|guitar/i.test(score.voices[i].name)) : [];
+let FROM_MT = false;
 function goStep(n) {
   stop();  // zurück zu den Schritten: Wiedergabe anhalten
+  if (FROM_MT && n < 2 && score) n = 2;
   if (n >= 2 && !score) n = 1; if (n === 3 && SEL.voice == null) n = 2;
   [1, 2, 3].forEach(k => $('step' + k).hidden = k !== n); $('trainer').hidden = true; $('steps').hidden = false; $('title').hidden = $('subtitle').hidden = false;
   document.querySelectorAll('#steps button').forEach(b => { const k = +b.dataset.step; b.setAttribute('aria-current', k === n ? 'step' : 'false'); b.disabled = (k >= 2 && !score) || (k === 3 && SEL.voice == null); });
