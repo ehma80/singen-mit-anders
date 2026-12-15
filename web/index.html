@@ -139,7 +139,13 @@
   body.focus { overflow:hidden; }
   body.focus main > *:not(#player), body.focus #player > *:not(#noteCard):not(#fbar), body.focus #noteCard > p { display:none !important; }
   body.focus #noteCard { position:fixed; left:0; right:0; top:0; bottom:calc(68px + env(safe-area-inset-bottom)); margin:0; border:0; border-radius:0; padding:4px; z-index:50; background:#fff; }
-  body.focus #notation { max-height:none; height:100%; border-radius:0; }
+  body.focus #notation, body.focus #origView { max-height:none; height:100%; border-radius:0; }
+  #origView { max-height:62vh; overflow-y:auto; background:#fff; border-radius:8px; position:relative; -webkit-overflow-scrolling:touch; }
+  .orvPage { position:relative; margin:0 0 6px; }
+  .orvPage img { display:block; width:100%; height:auto; }
+  .orvBand, .orvMeas { position:absolute; pointer-events:none; border-radius:6px; mix-blend-mode:multiply; }
+  .orvBand { opacity:.22; }
+  .orvMeas { opacity:.38; }
   #fbar { position:fixed; left:0; right:0; bottom:0; z-index:51; display:flex; align-items:center; justify-content:center; gap:10px;
           padding:8px 12px calc(8px + env(safe-area-inset-bottom)); background:var(--card); border-top:1px solid var(--line); box-shadow:0 -4px 14px rgba(0,0,0,.12); }
   #fbar button { min-height:50px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; font-size:1.1rem; padding:4px 12px; }
@@ -331,6 +337,7 @@
     <div id="cue"><button class="primary" id="cuePlay" aria-label="Abspielen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg></button><div id="cueNum">–</div><div id="cueTxt"><div id="cueMain">Einsätze</div><div id="cueSub">Wähle deine Stimme.</div></div><div class="beats" id="cueBeats"></div></div>
     <div class="card" id="noteCard">
       <div id="notation"><p class="hint" style="padding:12px">Noten werden gesetzt …</p></div>
+      <div id="origView" hidden></div>
       <p class="hint" style="margin:8px 0 0">Bei „🎤 Ich singe“ und „🔊 Solo“ wird die aktuelle Note deiner Stimme wie mit einem Textmarker markiert (abschaltbar unter ⚙️ Einstellungen). Tippe auf eine Note oder in einen Takt: Die Wiedergabe startet genau dort.</p>
     </div>
 
@@ -974,6 +981,7 @@ async function origSetup() {
   $('fOrig').hidden = $('origBtn').hidden = $('modeOrig').hidden = !(ORIG.entry && ORIG.deep);
   if (!ORIG.entry && SEL.mode === 'orig') SEL.mode = 'listen';
   origUi(); try { if (score && !$('step3').hidden) renderStep3(); } catch {}
+  if (ORIG.deep) { await schulGet(); orvPrepare(); }
 }
 function origUi() {
   [$('fOrig'), $('origBtn')].forEach(b => b.setAttribute('aria-pressed', String(ORIG.on)));
@@ -1358,6 +1366,172 @@ function smoothScroll(box, target) { // own animation: reliable on iPhone, never
   scrollAnim = requestAnimationFrame(step);
 }
 
+// ---------- Original-Noten (Scan/PDF aus der Lehrerverwaltung) beim „Zuhören & mitlesen“ (Martin 15.12.) ----------
+// Die Seiten werden im Browser vermessen: Notenzeilen (5 Linien), Systeme und Taktstriche. Beim Abspielen der Aufnahme
+// liegt ein farbiger Balken über der gewählten Stimme im aktuellen System, der aktuelle Takt ist kräftiger markiert,
+// und die Seiten blättern automatisch mit. Das ist eine Annäherung: Werden Taktstriche nicht sauber erkannt, verteilt die
+// Seite die Takte gleichmäßig auf die erkannten Systeme.
+const ORV = { on: false, ready: false, busy: false, song: '', pages: [], slots: [], last: '', el: null };
+function orvFindLied() {
+  const d = schulData; if (!d || !Array.isArray(d.lieder)) return null;
+  const nt = normT, id = String(curSongId || '');
+  return d.lieder.find(l => l && Array.isArray(l.orig) && l.orig.length && ('schul_' + l.id === id || (score && nt(l.titel) === nt(score.title)))) || null;
+}
+// Bild → Notenzeilen, Systeme, Taktstriche (alles in Bruchteilen von Breite/Höhe)
+// Schwelle hell/dunkel je Seite (Papier bei Fotos oft grau): Mitte zwischen Papier und Tinte
+function orvThr(d) {
+  const hst = new Uint32Array(256); let n = 0;
+  for (let j = 0; j < d.length; j += 16) { hst[Math.round(d[j] * 0.3 + d[j + 1] * 0.59 + d[j + 2] * 0.11)]++; n++; }
+  const q = p => { let c = 0; for (let i = 0; i < 256; i++) { c += hst[i]; if (c >= n * p) return i; } return 255; };
+  const paper = q(0.6), ink = q(0.01); return Math.max(60, Math.min(220, Math.round(paper - (paper - ink) * 0.3)));
+}
+// Schräglage (Foto/Scan) schätzen: bei welchem Winkel ergeben die Notenlinien die schärfsten Zeilen?
+function orvSkew(img) {
+  const w = Math.min(800, img.naturalWidth), h = Math.round(img.naturalHeight * w / img.naturalWidth), c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, pts = [], thr = orvThr(d);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const j = (y * w + x) * 4; if (d[j] * 0.3 + d[j + 1] * 0.59 + d[j + 2] * 0.11 < thr) pts.push(x, y); }
+  c.width = c.height = 0;
+  const score = a => { const t = Math.tan(a * Math.PI / 180), hist = new Float64Array(h * 2 + 10); let sc = 0;
+    for (let i = 0; i < pts.length; i += 2) { const yy = Math.round(pts[i + 1] - (pts[i] - w / 2) * t) + 5; if (yy >= 0 && yy < hist.length) hist[yy]++; }
+    for (let i = 0; i < hist.length; i++) sc += hist[i] * hist[i]; return sc; };
+  let best = 0, bs = score(0);
+  for (let k = -30; k <= 30; k++) { const a = k / 10, v = score(a); if (v > bs * 1.02) { bs = v; best = a; } } // nur drehen, wenn es deutlich besser wird
+  return Math.abs(best) < 0.15 ? 0 : best;
+}
+function orvAnalyze(img) {
+  const W = Math.min(2000, img.naturalWidth), sc = W / img.naturalWidth, H = Math.round(img.naturalHeight * sc), skew = orvSkew(img);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  if (skew) { g.save(); g.translate(W / 2, H / 2); g.rotate(-skew * Math.PI / 180); g.drawImage(img, -W / 2, -H / 2, W, H); g.restore(); } else g.drawImage(img, 0, 0, W, H);
+  const straight = skew ? c.toDataURL('image/jpeg', 0.85) : ''; // gerade gerichtete Seite: die wird angezeigt, damit die Markierung passt
+  const px = g.getImageData(0, 0, W, H).data, B = new Uint8Array(W * H), thr = orvThr(px);
+  for (let i = 0, j = 0; i < B.length; i++, j += 4) B[i] = (px[j] * 0.3 + px[j + 1] * 0.59 + px[j + 2] * 0.11) < thr ? 1 : 0;
+  c.width = c.height = 0;
+  const dark = (x, y) => x >= 0 && y >= 0 && x < W && y < H && B[y * W + x] === 1;
+  // 1) Linien: Zeilen, die in der Mitte der Seite fast durchgehend dunkel sind
+  const a = Math.round(W * 0.3), b = Math.round(W * 0.7), rows = [];
+  for (let y = 0; y < H; y++) { let n = 0; for (let x = a; x < b; x++) n += B[y * W + x]; if (n >= (b - a) * 0.45) rows.push(y); }
+  const lines = []; for (const y of rows) { const L = lines[lines.length - 1]; if (L && y - L.y1 <= 1) L.y1 = y; else lines.push({ y0: y, y1: y }); }
+  lines.forEach(L => L.y = (L.y0 + L.y1) / 2);
+  // 2) Notenzeilen: 5 Linien mit gleichem Abstand
+  const staves = [];
+  for (let i = 0; i + 4 < lines.length;) {
+    const gs = [1, 2, 3, 4].map(k => lines[i + k].y - lines[i + k - 1].y), gm = gs.slice().sort((p, q) => p - q)[2];
+    if (gm >= 3 && gm < H / 15 && gs.every(x => x > gm * 0.7 && x < gm * 1.3)) {
+      const top = Math.round(lines[i].y), bot = Math.round(lines[i + 4].y), mid = Math.round(lines[i + 2].y);
+      // waagrecht der Mittellinie folgen (leichte Schräglage erlaubt)
+      const ly = [0, 1, 2, 3, 4].map(k => Math.round(lines[i + k].y));
+      const walk = dir => { let x = Math.round(W / 2), miss = 0, last = x; const yy = ly.slice();
+        while (x > 0 && x < W - 1) { x += dir; let n = 0; yy.forEach(y => { if (dark(x, y) || dark(x, y - 1) || dark(x, y + 1)) n++; });
+          if (n >= 4) { miss = 0; last = x; } else if (++miss > Math.max(3, gm * 0.6)) break; }
+        return last; };
+      staves.push({ top, bot, s: gm, ly, x0: walk(-1), x1: walk(1) }); i += 5;
+    } else i++;
+  }
+  // 3) Systeme: Notenzeilen, die links durch eine senkrechte Linie verbunden sind
+  const systems = [];
+  staves.forEach((st, k) => {
+    const prev = staves[k - 1], S = systems[systems.length - 1];
+    let join = false;
+    if (prev && S) {
+      const x0 = Math.min(prev.x0, st.x0), gap = st.top - prev.bot;
+      if (gap > 0 && gap < (st.bot - st.top) * 4) for (let x = Math.round(x0 - st.s * 3); x <= x0 + 4 && !join; x++) { let n = 0; for (let y = prev.bot; y <= st.top; y++) n += dark(x, y) ? 1 : 0; if (n >= gap * 0.8) join = true; }
+    }
+    if (join) S.staves.push(st); else systems.push({ staves: [st] });
+  });
+  // 4) Taktstriche je System: senkrecht durch alle Notenzeilen, darüber und darunter frei
+  systems.forEach(S => {
+    const f = S.staves[0], l = S.staves[S.staves.length - 1], s = f.s;
+    // Anfang/Ende des Systems: dort, wo alle Notenzeilen gleichzeitig Linien haben (nicht in Stimmnamen hineinlaufen)
+    const edge = dir => { let x = Math.round(W / 2), miss = 0, last = x;
+      while (x > 0 && x < W - 1) { x += dir; const ok = S.staves.every(t => t.ly.filter(y => dark(x, y) || dark(x, y - 1) || dark(x, y + 1)).length >= 4);
+        if (ok) { miss = 0; last = x; } else if (++miss > Math.max(3, s * 0.6)) break; }
+      return last; };
+    S.x0 = edge(-1); S.x1 = edge(1); S.top = f.top; S.bot = l.bot;
+    const cols = [];
+    for (let x = S.x0 + 1; x < S.x1; x++) {
+      let ok = S.staves.every(t => { let n = 0; for (let y = t.top; y <= t.bot; y++) n += dark(x, y) || dark(x - 1, y) || dark(x + 1, y) ? 1 : 0; return n >= (t.bot - t.top + 1) * 0.92; });
+      if (ok) { let o = 0, m = 0; for (let y = Math.round(f.top - s * 0.9); y < f.top - s * 0.3; y++, m++) o += dark(x, y) ? 1 : 0; for (let y = Math.round(l.bot + s * 0.3); y < l.bot + s * 0.9; y++, m++) o += dark(x, y) ? 1 : 0; ok = o <= m * 0.3; }
+      if (ok) cols.push(x);
+    }
+    const runs = []; for (const x of cols) { const r = runs[runs.length - 1]; if (r && x - r.b <= Math.max(2, s * 1.3)) r.b = x; else runs.push({ a: x, b: x }); }
+    // Taktart-Ziffern sehen aus wie Taktstriche: daneben ist aber viel Schwarz (Taktstrich: daneben fast weiß)
+    const ink = x => { let n = 0, m = 0; S.staves.forEach(t => { for (let y = t.top + 1; y < t.bot; y++) { if (t.ly.some(ly => Math.abs(ly - y) <= 1)) continue; m++; n += dark(Math.round(x), y) ? 1 : 0; } }); return m ? n / m : 0; };
+    const thin = r => { const d = Math.max(2, s * 0.4); return ink(r.a - d) < 0.3 && ink(r.b + d) < 0.3; };
+    let bars = runs.filter(thin).map(r => (r.a + r.b) / 2).filter(x => x > S.x0 + s * 2.5 && x < S.x1 - s * 1.2);
+    S.bounds = [S.x0].concat(bars, [S.x1]);
+  });
+  return { W, H, straight, skew, systems: systems.map(S => ({ top: S.top / H, bot: S.bot / H, x0: S.x0 / W, x1: S.x1 / W, s: S.staves[0].s / H,
+    staves: S.staves.map(t => ({ top: t.top / H, bot: t.bot / H })), bounds: S.bounds.map(x => x / W) })) };
+}
+async function orvPrepare() {
+  const L = orvFindLied(); ORV.on = false; ORV.ready = false;
+  const box = $('origView'); if (box) box.innerHTML = '';
+  if (!L || !ORIG.deep) { orvApply(); return; }
+  if (ORV.busy === curSongId) return; ORV.busy = curSongId; ORV.song = curSongId; ORV.pages = []; ORV.slots = []; ORV.last = '';
+  box.innerHTML = '<p class="hint" style="padding:12px">Original-Noten werden geladen …</p>'; orvApply(true);
+  const pages = [];
+  for (let i = 0; i < L.orig.length; i++) {
+    try {
+      const data = await mtFetch(SCHUL_URL + '&audio=' + encodeURIComponent(L.orig[i].id)); if (!data || !data.byteLength) continue;
+      const url = URL.createObjectURL(new Blob([data], { type: L.orig[i].typ || 'image/jpeg' })), img = new Image();
+      await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+      let an = null; try { an = orvAnalyze(img); } catch (e) { console.warn(e); }
+      if (an && an.straight) { const im2 = new Image(); im2.src = an.straight; try { await im2.decode(); URL.revokeObjectURL(url); pages.push({ img: im2, an }); continue; } catch (e) {} }
+      pages.push({ img, an: an || { systems: [] } });
+    } catch (e) { console.warn('Original-Seite', i + 1, e); }
+    if (ORV.song !== curSongId) return;
+  }
+  ORV.busy = false;
+  if (!pages.length) { box.innerHTML = ''; orvApply(); return; }
+  box.innerHTML = '';
+  pages.forEach((p, pi) => {
+    const wrap = document.createElement('div'); wrap.className = 'orvPage'; wrap.dataset.p = pi;
+    p.img.alt = 'Original-Noten Seite ' + (pi + 1); wrap.appendChild(p.img);
+    const band = document.createElement('div'), meas = document.createElement('div'); band.className = 'orvBand'; meas.className = 'orvMeas'; band.hidden = meas.hidden = true;
+    wrap.append(band, meas); p.wrap = wrap; p.band = band; p.meas = meas; box.appendChild(wrap);
+  });
+  // Takt-Plätze: Seite → System → Abschnitt zwischen zwei Taktstrichen
+  const slots = []; pages.forEach((p, pi) => p.an.systems.forEach((S, si) => { for (let k = 0; k + 1 < S.bounds.length; k++) slots.push({ pi, si, a: S.bounds[k], b: S.bounds[k + 1] }); }));
+  ORV.pages = pages; ORV.slots = slots; ORV.ready = true;
+  box.onclick = ev => { // Tippen ins Notenblatt: ab diesem Takt abspielen
+    const w = ev.target.closest && ev.target.closest('.orvPage'); if (!w || !ORV.slots.length || !score) return;
+    const pi = +w.dataset.p, r = w.getBoundingClientRect(), fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
+    const k = ORV.slots.findIndex(s => s.pi === pi && fx >= s.a && fx < s.b && (() => { const S = ORV.pages[pi].an.systems[s.si]; return fy >= S.top - S.s * 3 && fy <= S.bot + S.s * 3; })());
+    if (k < 0) return;
+    const m = Math.floor(k * score.measures / ORV.slots.length + 1e-6); seekBeats(m * BPM()); if (!playing) play(false);
+  };
+  orvApply(); draw(curPosSec());
+}
+function orvApply(loading) {
+  ORV.last = '';
+  ORV.on = !!(ORV.ready || loading) && SEL.mode === 'orig' && ORIG.deep;
+  const nv = $('notation'), ov = $('origView'); if (!nv || !ov) return;
+  nv.hidden = ORV.on; ov.hidden = !ORV.on;
+}
+function orvDraw(beats) {
+  if (!ORV.on || !ORV.ready || !score) return;
+  const M = score.measures, D = ORV.slots.length, mf = Math.max(0, Math.min(M - 1e-6, beats / BPM())), m = Math.floor(mf), fr = mf - m;
+  const voice = tracks.findIndex(t => t.hl);
+  if (!D) { // keine Notenzeilen erkannt: nur gleichmäßig weiterblättern
+    const box = $('origView'), y = (box.scrollHeight - box.clientHeight) * mf / M; if (playing && Math.abs(box.scrollTop - y) > box.clientHeight * 0.5) smoothScroll(box, y); return;
+  }
+  // gleich viele Takte erkannt: genau; sonst gleichmäßig verteilt
+  const pos = D === M ? m + fr : mf * D / M, k = Math.min(D - 1, Math.floor(pos)), sl = ORV.slots[k], P = ORV.pages[sl.pi], S = P.an.systems[sl.si];
+  const key = k + '|' + voice; if (key === ORV.last) return; ORV.last = key;
+  ORV.pages.forEach(p => { p.band.hidden = p.meas.hidden = true; });
+  const st = voice >= 0 ? S.staves[Math.min(voice, S.staves.length - 1)] : null, pad = S.s * 2.2;
+  const top = (st ? st.top : S.top) - pad, bot = (st ? st.bot : S.bot) + pad, col = voice >= 0 ? COLORS()[voice % 5] : 'var(--accent, #3b6db3)';
+  const set = (el, x0, x1) => { el.style.left = (x0 * 100) + '%'; el.style.width = ((x1 - x0) * 100) + '%'; el.style.top = (top * 100) + '%'; el.style.height = ((bot - top) * 100) + '%'; el.style.background = col; el.hidden = false; };
+  set(P.band, S.x0, S.x1); set(P.meas, sl.a, sl.b);
+  // automatisch blättern: aktuelles System oben im Bild
+  const box = $('origView'), br = box.getBoundingClientRect(), wr = P.wrap.getBoundingClientRect();
+  const yTop = box.scrollTop + wr.top - br.top + (S.top - S.s * 4) * wr.height, yBot = box.scrollTop + wr.top - br.top + (S.bot + S.s * 3) * wr.height;
+  // neues System: nach oben holen, damit man die nächsten Zeilen schon sieht
+  if (yTop < box.scrollTop + 4 || yBot > box.scrollTop + box.clientHeight - 4 || yTop > box.scrollTop + box.clientHeight * 0.4) smoothScroll(box, Math.max(0, yTop - 8));
+}
+
 // highlighter-pen look: a translucent colored band behind the notehead and behind its syllable
 function marker(el, st) {
   const color = COLORS()[st % 5];
@@ -1418,6 +1592,7 @@ function draw(p) {
   maskNotation(beats);
   highlight(beats);
   followPage(beats);
+  orvDraw(beats);
   drawCue(beats);
   curBeats = beats;
 }
@@ -1472,6 +1647,7 @@ document.querySelectorAll('#focus3 button').forEach(b => b.onclick = () => { SEL
 ['lyrOn', 'lyrLevel', 'lyrReveal'].forEach(id => $(id).addEventListener('change', () => { renderStep3(); if (score) draw(curPosSec()); }));
 $('tempo3').onchange = e => { $('tempo').value = e.target.value; $('tempo').onchange({ target: $('tempo') }); };
 function applySelection() {
+  orvApply();
   tracks.forEach((t, i) => { t.sing = false; t.solo = false; t.hl = SEL.mode === 'orig' && i === SEL.hl; t.mode = SEL.snd; $('mode' + i).value = SEL.snd; });
   if (SEL.voice >= 0) { if (SEL.mode === 'sing') tracks[SEL.voice].sing = true; else if (SEL.mode === 'solo') tracks[SEL.voice].solo = true; $('cueVoice').value = SEL.voice; }
   refreshVoices();
