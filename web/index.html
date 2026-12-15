@@ -1426,43 +1426,54 @@ function orvAnalyze(img) {
       // waagrecht der Mittellinie folgen (leichte Schräglage erlaubt)
       const ly = [0, 1, 2, 3, 4].map(k => Math.round(lines[i + k].y));
       const walk = dir => { let x = Math.round(W / 2), miss = 0, last = x; const yy = ly.slice();
-        while (x > 0 && x < W - 1) { x += dir; let n = 0; yy.forEach(y => { if (dark(x, y) || dark(x, y - 1) || dark(x, y + 1)) n++; });
-          if (n >= 4) { miss = 0; last = x; } else if (++miss > Math.max(3, gm * 0.6)) break; }
+        while (x > 0 && x < W - 1) { x += dir; let n = 0; yy.forEach(y => { if (dark(x, y) || dark(x, y - 1) || dark(x, y + 1) || dark(x, y - 2) || dark(x, y + 2)) n++; }); // ±2: leicht gebogene Seite
+          if (n >= 3) { miss = 0; last = x; } else if (++miss > Math.max(3, gm * 2)) break; }
         return last; };
       staves.push({ top, bot, s: gm, ly, x0: walk(-1), x1: walk(1) }); i += 5;
     } else i++;
   }
-  // 3) Systeme: Notenzeilen, die links durch eine senkrechte Linie verbunden sind
-  const systems = [];
+  // 3) Taktstrich-Kandidaten je Notenzeile: senkrecht durch die ganze Zeile
+  const inkAt = (t, x) => { let n = 0, m = 0; for (let y = t.top + 1; y < t.bot; y++) { if (t.ly.some(ly => Math.abs(ly - y) <= 1)) continue; m++; n += dark(Math.round(x), y) ? 1 : 0; } return m ? n / m : 0; };
+  staves.forEach(t => {
+    const cols = [];
+    for (let x = t.x0 + 1; x < t.x1; x++) { let n = 0; for (let y = t.top; y <= t.bot; y++) n += dark(x, y) || dark(x - 1, y) || dark(x + 1, y) ? 1 : 0; if (n >= (t.bot - t.top + 1) * 0.92) cols.push(x); }
+    const runs = []; for (const x of cols) { const r = runs[runs.length - 1]; if (r && x - r.b <= Math.max(2, t.s * 1.3)) r.b = x; else runs.push({ a: x, b: x }); }
+    t.runs = runs; t.bars = runs.map(r => (r.a + r.b) / 2);
+  });
+  // 4) Systeme: Notenzeilen gehören zusammen, wenn sie links verbunden sind, ihre Taktstriche übereinander stehen
+  //    oder der Abstand deutlich kleiner ist als zwischen den Systemen (Chor + Klavier, Fotos mit blassen Linien)
+  const gaps = staves.slice(1).map((t, k) => t.top - staves[k].bot), maxGap = Math.max(0, ...gaps), systems = [];
   staves.forEach((st, k) => {
     const prev = staves[k - 1], S = systems[systems.length - 1];
     let join = false;
     if (prev && S) {
-      const x0 = Math.min(prev.x0, st.x0), gap = st.top - prev.bot;
-      if (gap > 0 && gap < (st.bot - st.top) * 4) for (let x = Math.round(x0 - st.s * 3); x <= x0 + 4 && !join; x++) { let n = 0; for (let y = prev.bot; y <= st.top; y++) n += dark(x, y) ? 1 : 0; if (n >= gap * 0.8) join = true; }
+      const x0 = Math.min(prev.x0, st.x0), xm = Math.max(prev.x0, st.x0), gap = st.top - prev.bot, h = st.bot - st.top;
+      if (gap > 0 && gap < h * 4) for (let x = Math.round(x0 - st.s * 3); x <= xm + st.s && !join; x++) { let n = 0; for (let y = prev.bot; y <= st.top; y++) n += dark(x, y) ? 1 : 0; if (n >= gap * 0.8) join = true; }
+      if (!join && gap > 0 && gap < h * 3.5) {
+        const lo = Math.max(prev.x0, st.x0) + st.s * 2.5, hi = Math.min(prev.x1, st.x1) - st.s * 1.2, inner = b => b.filter(x => x > lo && x < hi);
+        const A = inner(prev.bars), Bb = inner(st.bars), m = Math.min(A.length, Bb.length), hit = A.filter(x => Bb.some(y => Math.abs(x - y) <= st.s * 1.2)).length;
+        if (m && hit >= Math.ceil(m * 0.5)) join = true;
+        else if (maxGap > h * 3 && gap < maxGap * 0.5) join = true;
+      }
     }
     if (join) S.staves.push(st); else systems.push({ staves: [st] });
   });
-  // 4) Taktstriche je System: senkrecht durch alle Notenzeilen, darüber und darunter frei
+  // 5) Taktstriche je System: zählen, wenn sie in den meisten Notenzeilen an derselben Stelle stehen
+  const med = a => a.slice().sort((p, q) => p - q)[Math.floor(a.length / 2)];
   systems.forEach(S => {
-    const f = S.staves[0], l = S.staves[S.staves.length - 1], s = f.s;
-    // Anfang/Ende des Systems: dort, wo alle Notenzeilen gleichzeitig Linien haben (nicht in Stimmnamen hineinlaufen)
-    const edge = dir => { let x = Math.round(W / 2), miss = 0, last = x;
-      while (x > 0 && x < W - 1) { x += dir; const ok = S.staves.every(t => t.ly.filter(y => dark(x, y) || dark(x, y - 1) || dark(x, y + 1)).length >= 4);
-        if (ok) { miss = 0; last = x; } else if (++miss > Math.max(3, s * 0.6)) break; }
-      return last; };
-    S.x0 = edge(-1); S.x1 = edge(1); S.top = f.top; S.bot = l.bot;
-    const cols = [];
-    for (let x = S.x0 + 1; x < S.x1; x++) {
-      let ok = S.staves.every(t => { let n = 0; for (let y = t.top; y <= t.bot; y++) n += dark(x, y) || dark(x - 1, y) || dark(x + 1, y) ? 1 : 0; return n >= (t.bot - t.top + 1) * 0.92; });
-      if (ok) { let o = 0, m = 0; for (let y = Math.round(f.top - s * 0.9); y < f.top - s * 0.3; y++, m++) o += dark(x, y) ? 1 : 0; for (let y = Math.round(l.bot + s * 0.3); y < l.bot + s * 0.9; y++, m++) o += dark(x, y) ? 1 : 0; ok = o <= m * 0.3; }
-      if (ok) cols.push(x);
-    }
-    const runs = []; for (const x of cols) { const r = runs[runs.length - 1]; if (r && x - r.b <= Math.max(2, s * 1.3)) r.b = x; else runs.push({ a: x, b: x }); }
+    const f = S.staves[0], l = S.staves[S.staves.length - 1], s = f.s, n = S.staves.length;
+    S.x0 = med(S.staves.map(t => t.x0)); S.x1 = med(S.staves.map(t => t.x1)); S.top = f.top; S.bot = l.bot;
+    const all = [].concat(...S.staves.map(t => t.runs)).sort((p, q) => p.a - q.a), groups = [];
+    for (const r of all) { const g = groups[groups.length - 1]; if (g && r.a - g.b <= s * 1.3) { g.b = Math.max(g.b, r.b); g.n++; } else groups.push({ a: r.a, b: r.b, n: 1 }); }
+    const need = n <= 3 ? n : Math.ceil(n * 0.7), xa = Math.max(...S.staves.map(t => t.x0)); // eingerückte Zeilen (Klavier) beginnen mit eigenem Strich
     // Taktart-Ziffern sehen aus wie Taktstriche: daneben ist aber viel Schwarz (Taktstrich: daneben fast weiß)
-    const ink = x => { let n = 0, m = 0; S.staves.forEach(t => { for (let y = t.top + 1; y < t.bot; y++) { if (t.ly.some(ly => Math.abs(ly - y) <= 1)) continue; m++; n += dark(Math.round(x), y) ? 1 : 0; } }); return m ? n / m : 0; };
-    const thin = r => { const d = Math.max(2, s * 0.4); return ink(r.a - d) < 0.3 && ink(r.b + d) < 0.3; };
-    let bars = runs.filter(thin).map(r => (r.a + r.b) / 2).filter(x => x > S.x0 + s * 2.5 && x < S.x1 - s * 1.2);
+    const ink = x => { let k = 0, m = 0; S.staves.forEach(t => { const v = inkAt(t, x); k += v; m++; }); return m ? k / m : 0; }, dd = Math.max(2, s * 0.4);
+    // über der ersten und unter der letzten Notenzeile frei (Notenhälse und Balken ragen hinaus)
+    const free = x => { let o = 0, m = 0; for (let y = Math.round(f.top - s * 0.9); y < f.top - s * 0.3; y++, m++) o += dark(x, y) ? 1 : 0; for (let y = Math.round(l.bot + s * 0.3); y < l.bot + s * 0.9; y++, m++) o += dark(x, y) ? 1 : 0; return o <= m * 0.3; };
+    const bars = groups.filter(g => g.n >= need && ink(g.a - dd) < 0.3 && ink(g.b + dd) < 0.3).map(g => (g.a + g.b) / 2).filter(x => x > xa + s * 2.5 && x < S.x1 - s * 2.5 && free(Math.round(x)));
+    // Taktart (4/4) direkt nach Schlüssel und Vorzeichen: viel zu kurzer „erster Takt“ → kein Taktstrich
+    if (bars.length) { const w = [].concat(bars, [S.x1]).map((x, i, A) => i ? x - A[i - 1] : 0).slice(1).sort((p, q) => p - q), mw = w[Math.floor(w.length / 2)] || (S.x1 - xa);
+      if (bars[0] - xa < s * 8 && bars[0] - xa < mw * 0.3) bars.shift(); }
     S.bounds = [S.x0].concat(bars, [S.x1]);
   });
   return { W, H, straight, skew, systems: systems.map(S => ({ top: S.top / H, bot: S.bot / H, x0: S.x0 / W, x1: S.x1 / W, s: S.staves[0].s / H,
