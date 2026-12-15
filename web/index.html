@@ -459,7 +459,8 @@ async function unlock() {
 document.getElementById('homeBtn').onclick = async ev => {
   ev.preventDefault(); let k = '';
   try { if (siteKey) k = b64e(new Uint8Array(await crypto.subtle.exportKey('raw', siteKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch {}
-  location.href = 'https://musik-trainer.de/' + (k ? '#chorkey=' + k + '&ziel=lieder' : '#ziel=lieder');
+  const li = curSongId ? '&lied=' + encodeURIComponent(curSongId) : ''; // zurück zum gleichen Lied, nicht zur Liste
+  location.href = 'https://musik-trainer.de/' + (k ? '#chorkey=' + k + '&ziel=lieder' : '#ziel=lieder') + li;
 };
 // ---------- Lieder aus der Lehrerverwaltung des Musiktrainers (schul_lieder) mit Noten im App-Format als eigene Stücke ----------
 const normT = t => String(t || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
