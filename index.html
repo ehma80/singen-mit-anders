@@ -287,9 +287,9 @@
         <div><h3>Wiedergabe</h3><div class="row">
           <label class="small">Tempo <select id="tempo"></select></label>
           <label class="small" id="swingWrap"><input type="checkbox" id="swing"> Swing</label>
-          <label class="small">Gesangsklang <select id="style"><option value="chor">Chor (3 KI-Sänger je Stimme)</option><option value="solo">Einzelstimme (1 KI-Sänger)</option></select></label>
+          <label class="small" hidden>Gesangsklang <select id="style"><option value="chor">Chor (3 KI-Sänger je Stimme)</option><option value="solo">Einzelstimme (1 KI-Sänger)</option></select></label>
         </div></div>
-        <div><h3>Stimmen</h3><div class="row">
+        <div hidden><h3>Stimmen</h3><div class="row">
           <button id="allPiano">alle Klavier</button><button id="allSing">alle gesungen</button>
           <span class="hint">Klang und Lautstärke je Stimme stehen jetzt unten bei den Stimmen.</span>
         </div></div>
@@ -755,8 +755,8 @@ async function setupScore() {
   $('swing').checked = !!score.swing;
   const schul = !!(STATIC && STATIC.schul);
   $('note').textContent = schul ? 'Diese Noten kommen aus der Lehrerverwaltung des Musiktrainers. Das Klavier spielt die Stimmen.'
-    : 'Die Stimmen singen KI-Sprachstimmen, die auf die Noten gesetzt werden: Töne und Rhythmus stimmen genau, der Klang ist nicht ganz wie ein echter Chor.';
-  $('sound3').querySelector('[data-snd="sing"]').hidden = schul; if (schul) SEL.snd = 'piano';
+    : 'Das Klavier spielt die Stimmen.';
+  SEL.snd = 'piano'; // Martin 16.12.: beim Üben grundsätzlich nur Klavier, kein „gesungen“
   $('player').hidden = false;
   $('pos').max = score.measures + 0.99;
   $('loopB').value = Math.min(4, score.measures); $('loopA').max = $('loopB').max = score.measures;
@@ -783,7 +783,7 @@ function buildVoiceRows() {
         <button class="toggle" id="solo${i}" aria-pressed="false" title="Diese Stimme lauter, alle anderen halb so laut.">🔊 Solo</button>
         <button class="toggle" id="off${i}" aria-pressed="false" title="Diese Stimme ausschalten">🔇 Stumm</button>
         <span class="vadv">
-          <select id="mode${i}" aria-label="Wiedergabe ${esc(v.name)}"><option value="piano" selected>Klavier</option><option value="sing"${STATIC && STATIC.schul ? ' disabled' : ''}>gesungen</option><option value="both"${STATIC && STATIC.schul ? ' disabled' : ''}>gesungen + Klavier</option></select>
+          <select id="mode${i}" aria-label="Wiedergabe ${esc(v.name)}"><option value="piano" selected>Klavier</option></select>
           <input type="range" class="vol" id="vol${i}" min="0" max="1.5" step="0.05" value="1" aria-label="Lautstärke ${esc(v.name)}">
         </span>
       </div>`;
@@ -1666,7 +1666,7 @@ function renderStep3() {
   const deep = ORIG.deep && SEL.mode === 'orig';
   document.querySelectorAll('#modes .mode').forEach(b => { if (b.dataset.mode !== 'orig') b.hidden = b.disabled; });
   $('modes').hidden = deep; $('more').hidden = deep;
-  $('extras').hidden = deep || ($('recWrap').hidden && $('lyrWrap').hidden); if ($('recOn').checked || $('lyrOn').checked) $('extras').open = true; $('sound3').hidden = $('sound3l').hidden = SEL.mode === 'orig';
+  $('extras').hidden = deep || ($('recWrap').hidden && $('lyrWrap').hidden); if ($('recOn').checked || $('lyrOn').checked) $('extras').open = true; $('sound3').hidden = $('sound3l').hidden = true; // nur Klavier – nichts zu wählen
   if (deep) {
     $('steps').hidden = true; $('hlRow').hidden = true;
     $('s3title').textContent = '🎧 Anhören und mitlesen';
