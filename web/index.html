@@ -1612,7 +1612,8 @@ function orvDraw(beats) {
   const st = voice >= 0 ? S.staves[Math.min(voice, S.staves.length - 1)] : null, pad = S.s * 2.2;
   const top = (st ? st.top : S.top) - pad, bot = (st ? st.bot : S.bot) + pad, col = voice >= 0 ? COLORS()[voice % 5] : 'var(--accent, #3b6db3)';
   const set = (el, x0, x1) => { el.style.left = (x0 * 100) + '%'; el.style.width = ((x1 - x0) * 100) + '%'; el.style.top = (top * 100) + '%'; el.style.height = ((bot - top) * 100) + '%'; el.style.background = col; el.hidden = false; };
-  set(P.band, S.x0, S.x1); set(P.meas, sl.a, sl.b);
+  // farbige Balken aus (Martin 16.12.): nur synchron blättern
+  if (ORV.marks) { set(P.band, S.x0, S.x1); set(P.meas, sl.a, sl.b); }
   // automatisch blättern: aktuelles System oben im Bild
   const box = $('origView'), br = box.getBoundingClientRect(), wr = P.wrap.getBoundingClientRect();
   const yTop = box.scrollTop + wr.top - br.top + (S.top - S.s * 4) * wr.height, yBot = box.scrollTop + wr.top - br.top + (S.bot + S.s * 3) * wr.height;
@@ -1736,7 +1737,7 @@ function renderStep3() {
   if (deep) {
     $('steps').hidden = true; $('hlRow').hidden = true;
     $('s3title').textContent = '🎧 Anhören und mitlesen';
-    $('s3sub').textContent = 'Die echte Aufnahme läuft, die Noten blättern automatisch mit.' + (SEL.hl >= 0 && score.voices[SEL.hl] ? ' Deine Stimme „' + score.voices[SEL.hl].name + '“ ist farbig markiert.' : '');
+    $('s3sub').textContent = 'Die echte Aufnahme läuft, die Noten blättern automatisch mit.';
     $('goBtn').textContent = '▶ Anhören und mitlesen'; return;
   }
   $('s3title').textContent = 'Wie möchtest du üben?';
