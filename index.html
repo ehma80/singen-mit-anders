@@ -1461,12 +1461,17 @@ function orvAnalyze(img) {
   // 4) Systeme: Notenzeilen gehören zusammen, wenn sie links verbunden sind, ihre Taktstriche übereinander stehen
   //    oder der Abstand deutlich kleiner ist als zwischen den Systemen (Chor + Klavier, Fotos mit blassen Linien)
   const gaps = staves.slice(1).map((t, k) => t.top - staves[k].bot), maxGap = Math.max(0, ...gaps), systems = [];
+  // senkrechte Linien links, die durch ALLE Zwischenräume der Seite laufen (Seitenrand/Kopierkante bei Fotos), verbinden nichts
+  const colDark = (x, a, b) => { let n = 0; for (let y = a; y <= b; y++) n += dark(x, y) ? 1 : 0; return n >= (b - a + 1) * 0.8; };
+  const rand = new Set();
+  if (staves.length >= 4) { const xs0 = Math.round(Math.min(...staves.map(t => t.x0)) - staves[0].s * 2), xs1 = Math.round(Math.max(...staves.map(t => t.x0)) + staves[0].s * 2);
+    for (let x = xs0; x <= xs1; x++) if (staves.slice(1).every((t, k) => t.top - staves[k].bot <= 0 || colDark(x, staves[k].bot, t.top))) { rand.add(x - 1); rand.add(x); rand.add(x + 1); } }
   staves.forEach((st, k) => {
     const prev = staves[k - 1], S = systems[systems.length - 1];
     let join = false;
     if (prev && S) {
       const x0 = Math.min(prev.x0, st.x0), xm = Math.max(prev.x0, st.x0), gap = st.top - prev.bot, h = st.bot - st.top;
-      if (gap > 0 && gap < h * 4) for (let x = Math.round(x0 - st.s * 3); x <= xm + st.s && !join; x++) { let n = 0; for (let y = prev.bot; y <= st.top; y++) n += dark(x, y) ? 1 : 0; if (n >= gap * 0.8) join = true; }
+      if (gap > 0 && gap < h * 4) for (let x = Math.round(x0 - st.s * 1.5); x <= xm + st.s && !join; x++) if (!rand.has(x) && colDark(x, prev.bot, st.top)) join = true;
       if (!join && gap > 0 && gap < h * 3.5) {
         const lo = Math.max(prev.x0, st.x0) + st.s * 2.5, hi = Math.min(prev.x1, st.x1) - st.s * 1.2, inner = b => b.filter(x => x > lo && x < hi);
         const A = inner(prev.bars), Bb = inner(st.bars), m = Math.min(A.length, Bb.length), hit = A.filter(x => Bb.some(y => Math.abs(x - y) <= st.s * 1.2)).length;
@@ -1501,7 +1506,7 @@ async function orvPrepare() {
   const L = orvFindLied(); ORV.on = false; ORV.ready = false;
   const box = $('origView'); if (box) box.innerHTML = '';
   if (!L || !ORIG.deep) { orvApply(); return; }
-  if (ORV.busy === curSongId) return; ORV.busy = curSongId; ORV.song = curSongId; ORV.pages = []; ORV.slots = []; ORV.last = '';
+  if (ORV.busy === curSongId) return; ORV.busy = curSongId; ORV.song = curSongId; ORV.pages = []; ORV.slots = []; ORV.last = ''; ORV.grid = null; ORV.gridBusy = false;
   box.innerHTML = '<p class="hint" style="padding:12px">Original-Noten werden geladen …</p>'; orvApply(true);
   const pages = [];
   for (let i = 0; i < L.orig.length; i++) {
@@ -1532,7 +1537,7 @@ async function orvPrepare() {
     const pi = +w.dataset.p, r = w.getBoundingClientRect(), fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
     const k = ORV.slots.findIndex(s => s.pi === pi && fx >= s.a && fx < s.b && (() => { const S = ORV.pages[pi].an.systems[s.si]; return fy >= S.top - S.s * 3 && fy <= S.bot + S.s * 3; })());
     if (k < 0) return;
-    if (ORIG.on && origUnsure() && ORIG.el && ORIG.el.duration > 0) { ORIG.el.currentTime = k / ORV.slots.length * ORIG.el.duration; ORV.last = ''; if (!playing) play(false); else draw(curPosSec()); return; }
+    if (ORIG.on && origUnsure() && ORIG.el && ORIG.el.duration > 0) { ORIG.el.currentTime = orvLinTime(k, ORV.slots.length); ORV.last = ''; if (!playing) play(false); else draw(curPosSec()); return; }
     const m = Math.floor(k * score.measures / ORV.slots.length + 1e-6); seekBeats(m * BPM()); if (!playing) play(false);
   };
   orvApply(); draw(curPosSec());
@@ -1542,6 +1547,51 @@ function orvApply(loading) {
   ORV.on = !!(ORV.ready || loading) && SEL.mode === 'orig' && ORIG.deep;
   const nv = $('notation'), ov = $('origView'); if (!nv || !ov) return;
   nv.hidden = ORV.on; ov.hidden = !ORV.on;
+}
+// Takt-Raster direkt aus der Aufnahme (wenn der Abgleich mit den gescannten Noten unsicher ist):
+// Tempo per Autokorrelation der Einsätze, dann fein über die ganze Aufnahme; Start = erster Schlag nach Musikbeginn.
+function orvBeatGrid(x, SR, tempoHint, beatsPerBar) {
+  const HOP = 256, n = Math.floor(x.length / HOP), le = new Float32Array(n), env = new Float32Array(n);
+  for (let f = 0; f < n; f++) { let e = 0; const o = f * HOP; for (let i = 1; i < HOP; i++) { const d = x[o + i] - x[o + i - 1]; e += d * d; } le[f] = Math.log(1 + 1e4 * e / HOP); }
+  let mx = 0; for (let f = 0; f < n; f++) if (le[f] > mx) mx = le[f];
+  const on = new Float32Array(n); for (let f = 1; f < n; f++) on[f] = Math.max(0, le[f] - le[f - 1]);
+  const W = Math.round(0.5 * SR / HOP); let acc = 0; const sm = new Float32Array(n); // örtlicher Mittelwert abziehen
+  for (let f = 0; f < n; f++) { acc += on[f]; if (f >= W) acc -= on[f - W]; sm[f] = acc / Math.min(f + 1, W); }
+  for (let f = 0; f < n; f++) env[f] = Math.max(0, on[f] - sm[Math.min(n - 1, f + (W >> 1))]);
+  let a = 0, z = n - 1; while (a < z && le[a] < mx * 0.35) a++; while (z > a && le[z] < mx * 0.35) z--;
+  const fps = SR / HOP, r = L => { let s = 0; for (let f = a; f + L <= z; f++) s += env[f] * env[f + L]; return s / Math.max(1, z - a - L); };
+  const lo = Math.round(fps * 60 / 200), hi = Math.round(fps * 60 / 55); let best = lo, bs = -1;
+  const rc = []; for (let L = lo; L <= hi * 4 + 2; L++) rc[L] = r(L);
+  for (let L = lo; L <= hi; L++) { const s = rc[L] + 0.5 * (rc[2 * L] || 0) + 0.25 * (rc[4 * L] || 0); if (s > bs) { bs = s; best = L; } }
+  // Oktave: Tempo nahe am Notentempo (oder 100) wählen
+  const want = tempoHint >= 50 && tempoHint <= 220 ? tempoHint : 100;
+  let P = best; [best / 2, best * 2, best * 2 / 3, best * 3 / 2].forEach(c => { const bpm = 60 * fps / c, cur = 60 * fps / P; if (bpm >= 55 && bpm <= 200 && Math.abs(Math.log(bpm / want)) < Math.abs(Math.log(cur / want)) - 0.15) P = c; });
+  // fein: Periode und Phase über die ganze Aufnahme
+  const at = t => { const i = Math.floor(t), fr = t - i; return i >= 0 && i + 1 < n ? env[i] * (1 - fr) + env[i + 1] * fr : 0; };
+  let bp = P, bph = 0, bv = -1;
+  for (let q = -40; q <= 40; q++) { const per = P * (1 + q * 0.001); for (let ph = 0; ph < per; ph += 0.5) { let s = 0; for (let t = a + ph; t <= z; t += per) s += at(t) + 0.5 * (at(t - 1) + at(t + 1)); if (s > bv) { bv = s; bp = per; bph = ph; } } }
+  const beat = bp / fps, first = (a + bph) / fps, bar = beat * (beatsPerBar || 4);
+  return { beat, bpm: 60 / beat, t0: first, end: z / fps, bar };
+}
+async function orvGridPrep() {
+  if (ORV.grid || ORV.gridBusy || !ORIG.url) return; ORV.gridBusy = true;
+  try {
+    if (!window.AUFSYNC) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'aufsync.js'; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); });
+    const audio = await window.AUFSYNC.decode(await (await fetch(ORIG.url)).arrayBuffer());
+    ORV.grid = orvBeatGrid(audio, window.AUFSYNC.SR, score && score.tempo, BPM()); ORV.last = '';
+  } catch (e) { console.warn('Takt-Raster', e); ORV.grid = { fail: true }; }
+}
+// Aufnahme-Zeit → Takt-Platz im Original, wenn der Abgleich unsicher ist (und zurück fürs Tippen)
+function orvLinPos(t, D) {
+  const G = ORV.grid, dur = ORIG.el.duration;
+  if (!G || G.fail) return D * Math.min(0.9999, t / dur); // Raster wird noch berechnet: gleichmäßig
+  const N = (G.end - G.t0) / G.bar, nm = (t - G.t0) / G.bar;
+  return Math.max(0, N > D * 0.8 && N < D * 1.25 ? nm * D / N : nm);
+}
+function orvLinTime(k, D) {
+  const G = ORV.grid, dur = ORIG.el.duration;
+  if (!G || G.fail) return k / D * dur;
+  const N = (G.end - G.t0) / G.bar; return Math.max(0, G.t0 + (N > D * 0.8 && N < D * 1.25 ? k * N / D : k) * G.bar);
 }
 function orvDraw(beats) {
   if (!ORV.on || !ORV.ready || !score) return;
@@ -1555,7 +1605,9 @@ function orvDraw(beats) {
   // gleich viele Takte erkannt: genau; sonst gleichmäßig verteilt
   // Abgleich unsicher (Scan schlecht gelesen): Takte gleichmäßig über die ganze Aufnahme verteilen
   const lin = ORIG.on && origUnsure() && ORIG.el && ORIG.el.duration > 0;
-  const pos = lin ? D * Math.min(0.9999, ORIG.el.currentTime / ORIG.el.duration) : D === M ? m + fr : mf * D / M, k = Math.min(D - 1, Math.floor(pos)), sl = ORV.slots[k], P = ORV.pages[sl.pi], S = P.an.systems[sl.si];
+  if (lin) orvGridPrep();
+  const pos = lin ? orvLinPos(ORIG.el.currentTime, D) : D === M ? m + fr : mf * D / M, k = Math.min(D - 1, Math.floor(pos)), sl = ORV.slots[k], P = ORV.pages[sl.pi], S = P.an.systems[sl.si];
+  if (lin) $('measLbl').textContent = $('fMeas').textContent = `Takt ${k + 1} / ${D}`; // Taktzahl des Originals
   const key = k + '|' + voice; if (key === ORV.last) return; ORV.last = key;
   ORV.pages.forEach(p => { p.band.hidden = p.meas.hidden = true; });
   const st = voice >= 0 ? S.staves[Math.min(voice, S.staves.length - 1)] : null, pad = S.s * 2.2;
