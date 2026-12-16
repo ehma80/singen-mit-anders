@@ -198,6 +198,7 @@
   <nav id="steps" aria-label="Schritte"><button data-step="1">1 · Lied</button><button data-step="2">2 · Stimme</button><button data-step="3">3 · Üben</button></nav>
   <section id="step1" class="step">
   <h2 class="stitle">Wähle dein Lied</h2>
+  <div class="card" id="noList" hidden><p>Deine Lieder findest du im Musiktrainer unter „Unsere Lieder“. Dort ein Lied antippen und „Üben mit Noten“ wählen.</p><a class="homebtn" href="https://musik-trainer.de/#ziel=lieder" onclick="document.getElementById('homeBtn').click();return false">← Zu Unsere Lieder</a></div>
   <div class="card" id="libCard">
     <div class="row" style="justify-content:space-between"><b>Bibliothek</b><span class="hint" id="libCount"></span></div>
     <div class="songs" id="songs"><p class="hint">Lade Bibliothek …</p></div>
@@ -616,18 +617,24 @@ async function addSchulSongs() {
   return added;
 }
 // ---------- library ----------
-let library = [], curSongId = null;
+let library = [], curSongId = null, SHOW_LIST = true;
 async function init() {
   if (LIBMODE) $('swingWrap').hidden = true;
   try { if (location.hash === '#chorleitung') localStorage.setItem('chorleitung', '1'); } catch {}
   window.IS_LEAD = location.hash === '#chorleitung';
+  // Liedauswahl (Bibliothek + Hochladen) nur noch für die Chorleitung über #chorleitung – alle anderen kommen aus „Unsere Lieder“ im Musiktrainer (Martin 16.12.)
+  SHOW_LIST = !LIBMODE || window.IS_LEAD;
+  if (!SHOW_LIST) {
+    $('libCard').hidden = true; $('noList').hidden = false; document.querySelector('#step1 .stitle').hidden = true;
+    const sb = document.querySelectorAll('#steps button'); sb[0].hidden = true; sb[1].textContent = '1 · Stimme'; sb[2].textContent = '2 · Üben';
+  }
   if (ENC) await unlock();
   await loadLibrary();
   const hs = location.hash.slice(1), origWant = /(^|&)modus=orig/.test(hs); ORIG.deep = origWant; const hoerWant = /(^|&)modus=hoeren/.test(hs); // aus dem Original-Notenblatt im Musiktrainer: gleich „Nur zuhören“ // aus „Aufnahme anhören“ im Musiktrainer: gleich zuhören und mitlesen
   const hlm = hs.match(/(^|&)stimme=([^&]*)/), hlWant = hlm ? decodeURIComponent(hlm[2]) : ''; // vorgewählte Stimme zum farbigen Mitlesen
   const want = LIBMODE ? hs.replace(/&?modus=(orig|hoeren)/, '').replace(/&?stimme=[^&]*/, '').replace('chorleitung', '') : new URLSearchParams(location.search).get('id');
   if (LIBMODE && siteKey) { const ps = addSchulSongs().catch(() => false); if (String(want || '').startsWith('schul_') || !library.length) await ps; }
-  const pick = library.find(x => x.id === want) || library[0];
+  const pick = library.find(x => x.id === want) || (SHOW_LIST ? library[0] : null); // ohne Liedauswahl kein fremdes Lied „ersatzweise“ öffnen
   if (pick) await openSong(pick.id);
   if (pick && pick.id === want && origWant && ORIG.entry) {
     SEL.voice = -1; SEL.mode = 'orig';
@@ -1619,9 +1626,11 @@ const SEL = { voice: null, mode: 'sing', snd: 'piano', focus: 'all', hl: -1 }; /
 const hlVoices = () => score ? score.voices.map((v, i) => i).filter(i => !/piano|klavier|pno\b|keyboard|begleitung|orgel|organ|gitarre|guitar/i.test(score.voices[i].name)) : [];
 function goStep(n) {
   stop();  // zurück zu den Schritten: Wiedergabe anhalten
+  if (n === 1 && !SHOW_LIST && score) n = 2; // Liedauswahl ausgeblendet: zurück geht höchstens bis „Stimme“
   if (n >= 2 && !score) n = 1; if (n === 3 && SEL.voice == null) n = 2;
   [1, 2, 3].forEach(k => $('step' + k).hidden = k !== n); $('trainer').hidden = true; $('steps').hidden = false; $('title').hidden = $('subtitle').hidden = false;
   document.querySelectorAll('#steps button').forEach(b => { const k = +b.dataset.step; b.setAttribute('aria-current', k === n ? 'step' : 'false'); b.disabled = (k >= 2 && !score) || (k === 3 && SEL.voice == null); });
+  if (n === 1 && !SHOW_LIST) $('steps').hidden = $('subtitle').hidden = true; // nur der Hinweis auf „Unsere Lieder“
   if (n === 3) renderStep3();
   window.scrollTo(0, 0);
 }
