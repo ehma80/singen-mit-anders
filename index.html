@@ -1009,6 +1009,15 @@ function recToBeats(t) { // Zeit in der Aufnahme -> Schlag in den Noten (bei Str
   ORIG.rep = Math.min(R - 1, Math.floor(b / (M * n) + 1e-9));
   return b - ORIG.rep * M * n;
 }
+// Ist der Abgleich Aufnahme ↔ Noten glaubwürdig? Bei schlecht gelesenen Scans springen die Taktlängen wild
+// oder der 1. Takt liegt mitten in der Aufnahme.
+function origUnsure() {
+  const T = ORIG.entry && ORIG.entry.takte, dur = ORIG.el && ORIG.el.duration; if (!T || T.length < 4 || !(dur > 0)) return false;
+  if (ORIG.unsureFor === T) return ORIG.unsure;
+  const d = T.slice(1).map((x, i) => x - T[i]), mean = d.reduce((a, b) => a + b, 0) / d.length, sd = Math.sqrt(d.reduce((a, b) => a + (b - mean) ** 2, 0) / d.length);
+  ORIG.unsureFor = T; ORIG.unsure = T[0] > dur * 0.2 || (T[T.length - 1] - T[0]) < dur * 0.5 || sd > mean * 0.35;
+  return ORIG.unsure;
+}
 function beatsToRec(b) {
   const T = ORIG.entry.takte, n = BPM(), R = origReps();
   if (R > 1) b += Math.min(R - 1, ORIG.rep || 0) * score.measures * n;
@@ -1066,7 +1075,8 @@ async function origPlay() {
   if (L && (startPosSec < L[0] || startPosSec >= L[1])) startPosSec = L[0];
   const el = ORIG.el; el.preservesPitch = true; el.webkitPreservesPitch = true;
   el.playbackRate = curTempoPct / 100;
-  let t = beatsToRec(posToBeats(startPosSec)); if (t >= (el.duration || 1e9) - 0.3) { startPosSec = 0; ORIG.rep = 0; t = beatsToRec(0); }
+  const b0 = posToBeats(startPosSec); if (b0 <= 1e-6) ORIG.rep = 0; // ganz von vorne = 1. Strophe
+  let t = b0 <= 1e-6 ? 0 : beatsToRec(b0); if (t >= (el.duration || 1e9) - 0.3) { startPosSec = 0; ORIG.rep = 0; t = 0; }
   try { el.currentTime = t; } catch {}
   try { await el.play(); } catch { status('Der Browser hat den Ton blockiert. Bitte noch einmal auf Abspielen tippen.', true); return; }
   playing = true;
@@ -1075,7 +1085,7 @@ async function origPlay() {
   tick();
 }
 $('fOrig').onclick = $('origBtn').onclick = () => origToggle();
-$('fStop').onclick = () => { stop(); const L = loopRange(); startPosSec = L ? L[0] : 0; lastHlBeat = -1; draw(startPosSec); };
+$('fStop').onclick = () => { stop(); ORIG.rep = 0; const L = loopRange(); startPosSec = L ? L[0] : 0; lastHlBeat = -1; draw(startPosSec); };
 $('fBack').onclick = () => { const b = posToBeats(curPosSec()), bar = Math.floor(b / BPM() + 1e-6), into = b - bar * BPM(); seekBeats(Math.max(0, (into > 0.5 ? bar : bar - 1) * BPM())); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('focus')) setFocus(false); });
 $('setBtn').onclick = () => { const st = $('settings'), open = st.hidden; st.hidden = !open; document.body.classList.toggle('adv', open); $('setBtn').setAttribute('aria-expanded', open); };
@@ -1522,6 +1532,7 @@ async function orvPrepare() {
     const pi = +w.dataset.p, r = w.getBoundingClientRect(), fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
     const k = ORV.slots.findIndex(s => s.pi === pi && fx >= s.a && fx < s.b && (() => { const S = ORV.pages[pi].an.systems[s.si]; return fy >= S.top - S.s * 3 && fy <= S.bot + S.s * 3; })());
     if (k < 0) return;
+    if (ORIG.on && origUnsure() && ORIG.el && ORIG.el.duration > 0) { ORIG.el.currentTime = k / ORV.slots.length * ORIG.el.duration; ORV.last = ''; if (!playing) play(false); else draw(curPosSec()); return; }
     const m = Math.floor(k * score.measures / ORV.slots.length + 1e-6); seekBeats(m * BPM()); if (!playing) play(false);
   };
   orvApply(); draw(curPosSec());
@@ -1534,13 +1545,17 @@ function orvApply(loading) {
 }
 function orvDraw(beats) {
   if (!ORV.on || !ORV.ready || !score) return;
-  const M = score.measures, D = ORV.slots.length, mf = Math.max(0, Math.min(M - 1e-6, beats / BPM())), m = Math.floor(mf), fr = mf - m;
+  // Strophen: stehen alle Strophen ausgeschrieben im Original, zählt die Position über alle Strophen
+  const R = ORIG.on ? origReps() : 1, all = R > 1 && Math.abs(ORV.slots.length - score.measures * R) < Math.abs(ORV.slots.length - score.measures);
+  const M = score.measures * (all ? R : 1), D = ORV.slots.length, mf = Math.max(0, Math.min(M - 1e-6, beats / BPM() + (all ? (ORIG.rep || 0) * score.measures : 0))), m = Math.floor(mf), fr = mf - m;
   const voice = tracks.findIndex(t => t.hl);
   if (!D) { // keine Notenzeilen erkannt: nur gleichmäßig weiterblättern
     const box = $('origView'), y = (box.scrollHeight - box.clientHeight) * mf / M; if (playing && Math.abs(box.scrollTop - y) > box.clientHeight * 0.5) smoothScroll(box, y); return;
   }
   // gleich viele Takte erkannt: genau; sonst gleichmäßig verteilt
-  const pos = D === M ? m + fr : mf * D / M, k = Math.min(D - 1, Math.floor(pos)), sl = ORV.slots[k], P = ORV.pages[sl.pi], S = P.an.systems[sl.si];
+  // Abgleich unsicher (Scan schlecht gelesen): Takte gleichmäßig über die ganze Aufnahme verteilen
+  const lin = ORIG.on && origUnsure() && ORIG.el && ORIG.el.duration > 0;
+  const pos = lin ? D * Math.min(0.9999, ORIG.el.currentTime / ORIG.el.duration) : D === M ? m + fr : mf * D / M, k = Math.min(D - 1, Math.floor(pos)), sl = ORV.slots[k], P = ORV.pages[sl.pi], S = P.an.systems[sl.si];
   const key = k + '|' + voice; if (key === ORV.last) return; ORV.last = key;
   ORV.pages.forEach(p => { p.band.hidden = p.meas.hidden = true; });
   const st = voice >= 0 ? S.staves[Math.min(voice, S.staves.length - 1)] : null, pad = S.s * 2.2;
