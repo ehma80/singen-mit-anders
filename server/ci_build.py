@@ -79,6 +79,17 @@ for f in sorted(os.listdir(noten)):
     sid = re.sub(r'[^a-z0-9]+', '-', base.lower()).strip('-') or 'stueck'
     h = hashlib.sha1(open(src_plain, 'rb').read()).hexdigest()[:12]  # of the content, so re-encrypting the same piece changes nothing
     wanted[sid] = (name, h, src_plain)
+# im Musiktrainer gelöschte Lieder nicht wieder einsingen; ihr Liedtext bleibt, bis er selbst gelöscht wird
+weg = geloescht.ids(site, key) if PW else set()
+alte_texte = []
+if any(x.startswith('chor:') for x in weg):
+    wanted = {k: v for k, v in wanted.items() if 'chor:' + k not in weg}
+    ap = os.path.join(site, 'aufnahmen.json')
+    al = {x['id']: x for x in (json.load(open(ap)) if os.path.exists(ap) else [])}
+    aufn = {k: v for k, v in aufn.items() if not geloescht.aufnahme_weg(k, al.get(k), weg)}
+    tb = os.path.join(site, 'texte.json.bin')
+    if os.path.exists(tb):
+        alte_texte = [t for t in json.loads(cc.decrypt_with_password(open(tb, 'rb').read(), PW)) if 'chor:' + t['id'] in weg]
 failed = []
 for sid, (name, h, src_plain) in wanted.items():
     done = os.path.exists(os.path.join(site, 'songs', sid, 'song.json' + ('.bin' if PW else '')))
@@ -128,9 +139,7 @@ for x in lib:
     except Exception as e:
         print('Liedtext von', x['id'], 'nicht erstellt:', e)
 texts += extra_texts
-if PW:  # im Musiktrainer gelöschte Liedtexte nicht wieder aufnehmen
-    weg = geloescht.ids(site, key)
-    texts = [t for t in texts if t['id'] not in weg]
+texts = [t for t in alte_texte + texts if 'ctext:' + t['id'] not in weg]  # im Musiktrainer gelöschte Liedtexte nicht wieder aufnehmen
 tp = os.path.join(site, 'texte.json')
 for old in (tp, tp + '.bin'):
     if os.path.exists(old):
