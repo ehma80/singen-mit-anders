@@ -603,14 +603,15 @@ function schulScore(L) {
 // Lehrerverwaltungs-Lieder mit Noten, die es auf der Chor-Seite noch nicht gibt (Titel ohne Groß/Klein verglichen)
 async function addSchulSongs() {
   const d = await schulGet(); if (!d || !Array.isArray(d.lieder)) return false;
-  const have = new Set(library.filter(x => !x.schul).map(x => normT(x.title)));
   let added = false;
   d.lieder.forEach(L => {
-    if (!L || !L.id || !Array.isArray(L.melodien) || !L.melodien.length || have.has(normT(L.titel))) return;
+    if (!L || !L.id || !Array.isArray(L.melodien) || !L.melodien.length) return;
+    // „vor“: Die Lehrkraft hat zu einem Lied der Chor-Seite nachträglich bessere Noten hochgeladen (Musik-Bibliothek im Musiktrainer)
+    const alt = library.find(x => !x.schul && normT(x.title) === normT(L.titel)); if (alt && !(L.vor && L.vor.noten)) return;
     const id = 'schul_' + L.id; if (library.some(x => x.id === id)) return;
     let r = null; try { r = schulScore(L); } catch (e) { console.warn('schul', e); }
     if (!r) return;
-    library.push({ id, title: r.score.title, voices: r.score.voices.map(v => v.name), measures: r.score.measures, schul: r });
+    library.push({ id, title: r.score.title, voices: r.score.voices.map(v => v.name), measures: r.score.measures, schul: r, ersatz: alt ? alt.id : '' });
     added = true;
   });
   if (added) renderLibrary();
@@ -966,7 +967,7 @@ async function schulList() {
     // auch Aufnahmen ohne Taktzeiten: die gleicht die Seite dann selbst ab (Zuordnung über Lied-id oder gleichen Titel)
     // Taktzeiten aus älteren Abgleichen (enger Tempobereich, ohne sv ≥ 2) rechnet die Seite selbst neu
     return (j.lieder || []).filter(l => l && l.audio && l.audio.id).map(l => ({ id: l.audio.id, lied: l.audio.lied || '', liedId: l.id, titel: l.titel || '',
-      takte: (l.audio.sv || 0) >= 2 && Array.isArray(l.audio.takte) && l.audio.takte.length > 1 ? l.audio.takte : null, type: l.audio.typ || l.audio.type || 'audio/mpeg', schul: true }));
+      takte: (l.audio.sv || 0) >= 2 && Array.isArray(l.audio.takte) && l.audio.takte.length > 1 ? l.audio.takte : null, type: l.audio.typ || l.audio.type || 'audio/mpeg', schul: true, vor: !!(l.vor && l.vor.audio) }));
   } catch { return []; }
 }
 async function origList() {
@@ -978,15 +979,25 @@ async function origList() {
   ORIG.list = a.concat(s);
   return ORIG.list;
 }
+// Kurzzeichen der hochgeladenen Noten: Werden sie ersetzt, gilt der gemerkte Abgleich mit der Aufnahme nicht mehr
+function notenStand() {
+  if (!STATIC || !STATIC.schul) return '';
+  let h = 5381; for (const c of STATIC.xmlText || '') h = (h * 33 ^ c.charCodeAt(0)) >>> 0;
+  return h.toString(36);
+}
 async function origSetup() {
   ORIG.on = false; ORIG.entry = null; ORIG.rep = 0; if (ORIG.el) ORIG.el.pause();
   if (ORIG.url) { URL.revokeObjectURL(ORIG.url); ORIG.url = ''; }
   const L = LIBMODE ? await origList() : [];
   const nt = normT;
   const list = Array.isArray(L) ? L : [];
-  ORIG.entry = list.find(x => x && !x.schul && x.lied === curSongId && Array.isArray(x.takte) && x.takte.length > 1) // Aufnahme der Chor-Seite hat Vorrang
-    || list.find(x => x && x.schul && (x.lied === curSongId || 'schul_' + x.liedId === curSongId || (score && nt(x.titel) && nt(x.titel) === nt(score.title)))) || null;
-  if (ORIG.entry && !ORIG.entry.takte) try { const c = JSON.parse(localStorage.getItem('origTakte3_' + ORIG.entry.id) || 'null'); if (c && c.lied === curSongId && Array.isArray(c.takte) && c.takte.length > 1 && (c.takte.length - 1) % score.measures === 0) ORIG.entry.takte = c.takte; } catch {}
+  const vonSchul = x => x && x.schul && (x.lied === curSongId || 'schul_' + x.liedId === curSongId || (score && nt(x.titel) && nt(x.titel) === nt(score.title)));
+  const ersatz = (library.find(x => x.id === curSongId) || {}).ersatz; // neue Noten zu einem Lied der Chor-Seite: dessen Aufnahme gilt weiter, wird aber neu abgeglichen
+  const alte = ersatz && list.find(x => x && !x.schul && x.lied === ersatz);
+  ORIG.entry = list.find(x => vonSchul(x) && x.vor) // nachträglich hochgeladene bessere Aufnahme
+    || list.find(x => x && !x.schul && x.lied === curSongId && Array.isArray(x.takte) && x.takte.length > 1) // sonst hat die Aufnahme der Chor-Seite Vorrang
+    || list.find(vonSchul) || (alte ? Object.assign({}, alte, { lied: curSongId, takte: null }) : null);
+  if (ORIG.entry && !ORIG.entry.takte) try { const c = JSON.parse(localStorage.getItem('origTakte3_' + ORIG.entry.id) || 'null'); if (c && c.lied === curSongId && (c.noten || '') === notenStand() && Array.isArray(c.takte) && c.takte.length > 1 && (c.takte.length - 1) % score.measures === 0) ORIG.entry.takte = c.takte; } catch {}
   // Zuhören & mitlesen gibt es im Musiktrainer unter „Aufnahme anhören“ (Martin): hier nur, wenn man von dort kommt (#…&modus=orig)
   $('fOrig').hidden = $('origBtn').hidden = $('modeOrig').hidden = !(ORIG.entry && ORIG.deep);
   if (!ORIG.entry && SEL.mode === 'orig') SEL.mode = 'listen';
@@ -1056,7 +1067,7 @@ async function origToggle() {
         const r = STATIC && STATIC.schul ? { takte: origSyncSchul(audio) } : window.AUFSYNC.sync(audio, Object.assign({}, score, { swing: !!score.swing }));
         if (!r || !Array.isArray(r.takte) || r.takte.length < 2) throw new Error('sync');
         ORIG.entry.takte = r.takte;
-        try { localStorage.setItem('origTakte3_' + ORIG.entry.id, JSON.stringify({ lied: curSongId, takte: r.takte })); } catch {}
+        try { localStorage.setItem('origTakte3_' + ORIG.entry.id, JSON.stringify({ lied: curSongId, noten: notenStand(), takte: r.takte })); } catch {}
         status('');
       }
     } catch { status('Die Original-Aufnahme ließ sich nicht laden. Bitte Internet prüfen.', true); return; }
