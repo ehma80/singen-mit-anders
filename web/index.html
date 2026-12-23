@@ -1269,7 +1269,26 @@ function drawCue(beats) {
   if (key === cueKey) return; cueKey = key;
   $('cue').className = cls; $('cueNum').textContent = num; $('cueMain').textContent = main; $('cueSub').textContent = sub; $('cueBeats').innerHTML = dots;
 }
+/* Echter Flügel (Steinway B, Versilian Community Sample Library, https://github.com/sgossner/VCSL, CC0): steinway.bin = 21 Töne als MP3 in einer Datei.
+   Aufbau: 'KLG1', Länge des Verzeichnisses (4 Byte), JSON {t: [[MIDI-Taste, Cent, Anfang, Länge], …]}, MP3s. Bis er geladen ist, klingt der berechnete Ersatz. */
+let steinway = null;
+const STEINWAY_LAUT = 1; // gemessen: so laut wie der frühere Klang
+async function steinwayLaden() {
+  const ab = await (await fetch('steinway.bin')).arrayBuffer(), n = new DataView(ab).getUint32(4, true), K = JSON.parse(new TextDecoder().decode(new Uint8Array(ab, 8, n)));
+  const off = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
+  steinway = await Promise.all(K.t.map(([m, cent, a, l]) => new Promise((ok, no) => { off.decodeAudioData(ab.slice(8 + n + a, 8 + n + a + l), ok, no); }).then(b => {
+    const d = b.getChannelData(0); let pk = 0, i = 0; for (let k = 0; k < d.length; k += 3) pk = Math.max(pk, Math.abs(d[k])); while (i < d.length && Math.abs(d[i]) < pk * 0.02) i++; // MP3-Vorlauf abschneiden
+    return { m: m + cent / 100, b, s: Math.max(0, i / b.sampleRate - 0.002) };
+  })));
+}
+steinwayLaden().catch(() => {});
+function fluegel(c, ziel, t, dur, midi, vol) {
+  const T = steinway.reduce((a, x) => Math.abs(x.m - midi) < Math.abs(a.m - midi) ? x : a), q = c.createBufferSource(), lp = c.createBiquadFilter(), g = c.createGain(), rel = t + Math.max(0.05, dur);
+  q.buffer = T.b; q.playbackRate.value = 2 ** ((midi - T.m) / 12); lp.type = 'lowpass'; lp.Q.value = 0.3; lp.frequency.value = 9000;
+  g.gain.setValueAtTime(vol, t); g.gain.setTargetAtTime(0, rel, 0.08); q.connect(lp); lp.connect(g); g.connect(ziel); q.start(t, T.s); q.stop(rel + 0.7);
+}
 function pianoNote(t, dur, midi, vol) {
+  if (steinway) return fluegel(ctx, master, Math.max(t, ctx.currentTime), dur, midi, STEINWAY_LAUT * vol);
   // envelope events never overlap (overlapping ramps made the clicks)
   const f = 440 * Math.pow(2, (midi - 69) / 12), g = ctx.createGain(); g.connect(master);
   const peak = 0.2 * vol, rel = t + Math.max(0.04, dur - 0.03), dEnd = Math.min(rel, t + 0.45);
@@ -2066,6 +2085,7 @@ let ntCtx = null;
 function ntTone(m) {
   if (!$('ntSound').checked) return;
   try { ntCtx = ntCtx || new (window.AudioContext || window.webkitAudioContext)(); if (ntCtx.state !== 'running') ntCtx.resume();
+    if (steinway) return fluegel(ntCtx, ntCtx.destination, ntCtx.currentTime + 0.02, 1.2, m, 1.1);
     const t = ntCtx.currentTime + 0.02, f = 440 * Math.pow(2, (m - 69) / 12), g = ntCtx.createGain(); g.connect(ntCtx.destination);
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.25, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 1.4);
     [1, 2, 3].forEach((h, i) => { const o = ntCtx.createOscillator(), og = ntCtx.createGain(); o.type = i ? 'sine' : 'triangle'; o.frequency.value = f * h; og.gain.value = [1, 0.35, 0.12][i]; o.connect(og); og.connect(g); o.start(t); o.stop(t + 1.5); });

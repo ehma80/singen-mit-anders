@@ -33,3 +33,6 @@ Ein Stück entfernen: die `.enc`-Datei im Ordner `noten/` löschen.
 - `server/nsynth.py` – KI-Gesang: deutsche Piper/VITS-Stimmen, Lautdauern und Tonhöhe exakt nach den Noten (WORLD-Vocoder); Chor = 3 Sänger je Stimme.
 - `server/ci_build.py` – GitHub Action: entschlüsselt neue Uploads, singt ein, verschlüsselt alles (`chorcrypt.py`, AES-256-GCM).
 - `web/index.html` – Player: Notenbild (Verovio) mit Textmarker, Klavier/Gesang je Stimme, Tempo, Klick, Einsatz-Zähler, Tonangabe, Schleife, Passwortabfrage.
+
+## Klang
+Klavier beim Stimmen-Üben: Steinway B aus der [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0, gemeinfrei), `web/steinway.bin`, gebaut aus derselben Quelle wie `lib/klang/` im Musiktrainer.
