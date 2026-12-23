@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_library as bl
 import chorcrypt as cc
 import texte as tx
+import geloescht
 
 noten, site, upload_url = sys.argv[1], sys.argv[2], (sys.argv[3] if len(sys.argv) > 3 else '')
 PW = os.environ.get('CHOR_PASSWORT', '')
@@ -127,6 +128,9 @@ for x in lib:
     except Exception as e:
         print('Liedtext von', x['id'], 'nicht erstellt:', e)
 texts += extra_texts
+if PW:  # im Musiktrainer gelöschte Liedtexte nicht wieder aufnehmen
+    weg = geloescht.ids(site, key)
+    texts = [t for t in texts if t['id'] not in weg]
 tp = os.path.join(site, 'texte.json')
 for old in (tp, tp + '.bin'):
     if os.path.exists(old):

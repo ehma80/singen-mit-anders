@@ -1,0 +1,32 @@
+name: Gelöschte Liedtexte entfernen
+# Im Musiktrainer gelöschte Liedtexte verschwinden dort sofort; hier werden sie nachts auch aus der veröffentlichten Datei genommen.
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: einsingen
+  cancel-in-progress: false
+jobs:
+  loeschen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bestehende Seite holen
+        run: git clone --depth 1 --branch site "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" site
+      - run: pip install -q cryptography
+      - name: Gelöschte Liedtexte entfernen
+        env:
+          CHOR_PASSWORT: ${{ secrets.CHOR_PASSWORT }}
+        run: python server/geloescht.py site
+      - name: Veröffentlichen
+        run: |
+          cd site
+          git config user.name "singen-mit-anders-bot"; git config user.email "singen-mit-anders-bot@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "Nichts Neues."; exit 0; fi
+          git commit -qm "Gelöschte Liedtexte entfernt"
+          git push -q origin site
